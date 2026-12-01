@@ -231,6 +231,39 @@ func (f *Follower) Refuse(model string) bool {
 	return true
 }
 
+// Has reports whether a list was read and lists model, not refused since.
+func (f *Follower) Has(model string) bool {
+	if f == nil {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.listed[model]
+	return ok && !f.refused[model]
+}
+
+// Models returns the listed models not refused, by name; nil when no list
+// was read.
+func (f *Follower) Models() []ListedModel {
+	if f == nil {
+		return nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listed == nil {
+		return nil
+	}
+	out := []ListedModel{}
+	for name, m := range f.listed {
+		if !f.refused[name] {
+			m.Efforts = slices.Clone(m.Efforts)
+			out = append(out, m)
+		}
+	}
+	slices.SortFunc(out, func(a, b ListedModel) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
 // Efforts returns the efforts the list says model takes, nil when it
 // does not say.
 func (f *Follower) Efforts(model string) []string {

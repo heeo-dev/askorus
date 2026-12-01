@@ -86,6 +86,30 @@ func TestNewest(t *testing.T) {
 
 // TestNoList: no list read, a nil follower or a follower without List
 // keep every model.
+// Has and Models (#78): what the list holds, refused models left out; no
+// list holds nothing.
+func TestHasAndModels(t *testing.T) {
+	var nilF *Follower
+	if nilF.Has("gpt-6.1-sol") || nilF.Models() != nil || (&Follower{}).Models() != nil {
+		t.Error("no list has models")
+	}
+	f := listed(t, ListedModel{Name: "gpt-6.2-sol", Efforts: []string{"low"}}, ListedModel{Name: "gpt-6.1-sol"}, ListedModel{Name: "gpt-6-luna"})
+	if !f.Has("gpt-6.2-sol") || f.Has("gpt-7-sol") {
+		t.Error("Has")
+	}
+	var names []string
+	for _, m := range f.Models() {
+		names = append(names, m.Name)
+	}
+	if !slices.Equal(names, []string{"gpt-6-luna", "gpt-6.1-sol", "gpt-6.2-sol"}) {
+		t.Errorf("Models = %q", names)
+	}
+	f.Refuse("gpt-6.2-sol")
+	if f.Has("gpt-6.2-sol") || len(f.Models()) != 2 {
+		t.Error("a refused model is still listed")
+	}
+}
+
 func TestNoList(t *testing.T) {
 	var nilF *Follower
 	off := &Follower{Lines: testLines}

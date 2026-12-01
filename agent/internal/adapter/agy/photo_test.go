@@ -48,21 +48,21 @@ func TestPhotoSettings(t *testing.T) {
 	if !strings.Contains(photoAgentFile, "\ntools: [search_web, view_file]\n") || !strings.HasPrefix(photoAgentFile, "---\nname: askorus-photo\n") {
 		t.Errorf("photo agent file = %q", photoAgentFile)
 	}
-	ok := runArgs(photoAgent, photoSettings, "gemini-3.8-flash-low", "")
+	ok := runArgs(photoAgent, photoSettings, "gemini-4-hydrogen-low", "")
 	if err := checkArgs(ok); err != nil {
 		t.Errorf("photo args refused: %v", err)
 	}
 	for name, args := range map[string][]string{
-		"photo agent, ask settings": runArgs(photoAgent, askSettings, "gemini-3.8-flash-low", ""),
-		"ask agent, photo settings": runArgs(askAgent, photoSettings, "gemini-3.8-flash-low", ""),
-		"synth agent":               runArgs(synthAgent, askSettings, "gemini-3.8-flash-low", ""),
+		"photo agent, ask settings": runArgs(photoAgent, askSettings, "gemini-4-hydrogen-low", ""),
+		"ask agent, photo settings": runArgs(askAgent, photoSettings, "gemini-4-hydrogen-low", ""),
+		"synth agent":               runArgs(synthAgent, askSettings, "gemini-4-hydrogen-low", ""),
 	} {
 		if err := checkArgs(args); err == nil {
 			t.Errorf("%s accepted", name)
 		}
 	}
 	a := &Adapter{configDir: t.TempDir()}
-	if !a.SeesImages("gemini-3.8-flash") || a.SeesImages("claude-sonnet-4-6") || !a.ImageModels().All {
+	if !a.SeesImages("gemini-4-hydrogen") || a.SeesImages("claude-sonnet-4-6") || !a.ImageModels().All {
 		t.Error("image models")
 	}
 }
@@ -135,7 +135,7 @@ func TestAskPhotos(t *testing.T) {
 	if filepath.Dir(c.Dir) != filepath.Join(folder, PhotoFolderName) {
 		t.Errorf("dir = %q", c.Dir)
 	}
-	if !slices.Equal(c.Args, runArgs(photoAgent, photoSettings, "gemini-3.8-flash-medium", "")) {
+	if !slices.Equal(c.Args, runArgs(photoAgent, photoSettings, "gemini-4-hydrogen-medium", "")) {
 		t.Errorf("args = %q", c.Args)
 	}
 	var m struct {

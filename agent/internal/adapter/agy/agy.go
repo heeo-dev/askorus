@@ -48,19 +48,26 @@ const (
 
 const versionTTL = 5 * time.Minute
 
-// defaultTiers are the 2026-11-18 tier models (decision 4). agy names a
-// Gemini model together with its thinking level ("gemini-3.8-flash-low");
+// defaultTiers are the tiers' levels, and their model while the account's
+// model list is not read: Gemini 4 Hydrogen, the one model every plan has.
+// With a list, pickTier chooses each tier's model from it (#78). agy names
+// a Gemini model together with its thinking level ("gemini-4-hydrogen-low");
 // a tier keeps them apart, as the app shows them, and cliModel joins them.
+// agy 1.5.13 dropped gemini-3.8-flash and asks with the old name failed
+// (#78, 2026-12-02).
 var defaultTiers = map[string]core.AskModel{
-	core.TierQuick:    {Model: "gemini-3.8-flash", Effort: "low"},
-	core.TierStandard: {Model: "gemini-3.8-flash", Effort: "medium"},
-	core.TierDeep:     {Model: "gemini-3.8-flash", Effort: "high"},
+	core.TierQuick:    {Model: hydrogen, Effort: "low"},
+	core.TierStandard: {Model: hydrogen, Effort: "medium"},
+	core.TierDeep:     {Model: hydrogen, Effort: "high"},
 }
 
-// modelEfforts are the levels each known model takes, as `agy models`
-// listed them on 2026-11-18.
+// modelEfforts are the levels each known model takes when the list does
+// not say: Hydrogen as `agy models` listed it (1.5.13, 2026-12-02), Neon
+// and Carbon as the Antigravity docs give them (Extra is xhigh).
 var modelEfforts = map[string][]string{
-	"gemini-3.8-flash": {"low", "medium", "high"},
+	hydrogen: {"low", "medium", "high", "xhigh"},
+	neon:     {"low", "medium", "high", "xhigh"},
+	carbon:   {"low", "medium", "high"},
 }
 
 // efforts are the levels agy names (--effort's list); a model that does
@@ -76,7 +83,7 @@ var (
 )
 
 // cliModel is the model agy is given: the model and its level joined
-// ("gemini-3.8-flash" and "low" make "gemini-3.8-flash-low"), or the model
+// ("gemini-4-hydrogen" and "low" make "gemini-4-hydrogen-low"), or the model
 // alone when it already names its level. agy refuses --effort with such a
 // model, so the adapter never passes --effort.
 func cliModel(model, effort string) string {
@@ -86,15 +93,16 @@ func cliModel(model, effort string) string {
 	return model + "-" + effort
 }
 
-// AskEfforts lists the levels each tier model may take (core.EffortLister):
-// the model list's, else the table's.
+// AskEfforts lists the levels each tier and extra model may take
+// (core.EffortLister): the model list's, else the table's.
 func (a *Adapter) AskEfforts() map[string][]string {
-	return core.TierEfforts(a.AskTiers(), func(m string) []string {
+	known := func(m string) []string {
 		if es := a.follow.Efforts(m); len(es) > 0 {
 			return es
 		}
 		return modelEfforts[m]
-	})
+	}
+	return core.ExtraEfforts(core.TierEfforts(a.AskTiers(), known), a.AskExtra(), known)
 }
 
 // Options configures the adapter.
@@ -253,7 +261,9 @@ func (a *Adapter) ListSessions(context.Context) (core.ListResult, error) {
 }
 
 // AskTiers returns the tier models, with the settings' overrides: a model
-// of the settings stays as written, any other follows its line (#64).
+// of the settings stays as written, any other is picked from the
+// account's model list (pickTier: #64 newest of its line, #78 the plan's
+// models).
 func (a *Adapter) AskTiers() map[string]core.AskModel {
 	out := make(map[string]core.AskModel, len(defaultTiers))
 	for t, m := range defaultTiers {
@@ -268,7 +278,7 @@ func (a *Adapter) AskTiers() map[string]core.AskModel {
 			}
 		}
 		if !own {
-			m.Model = a.follow.Newest(m.Model, m.Effort)
+			m = a.pickTier(t, m)
 		}
 		out[t] = m
 	}

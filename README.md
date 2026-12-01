@@ -78,7 +78,7 @@ Askorus asks each AI through its official CLI (the terminal program) on the PC. 
 | [Claude Code](https://code.claude.com/docs/en/setup) | Windows: `irm https://claude.ai/install.ps1 \| iex`<br>macOS, Linux: `curl -fsSL https://claude.ai/install.sh \| bash` | `claude auth login` (needs a paid Claude plan) |
 | [Codex](https://developers.openai.com/codex/cli) | Windows: `powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 \| iex"`<br>macOS, Linux: `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `codex login` |
 | [OpenCode](https://opencode.ai/docs) | The official docs' way for each system (on Windows, a download) | `opencode auth login`, then pick the provider of the model you use (Askorus uses OpenCode Go by default). Or run `opencode`, then `/connect` |
-| [Antigravity CLI](https://antigravity.google/docs/features?tab=cli) (`agy`) | The official docs' way (Askorus is tested with it on Windows so far) | Run `agy` once and sign in with Google. Askorus asks Gemini 3.8 Flash (low, medium, high) |
+| [Antigravity CLI](https://antigravity.google/docs/features?tab=cli) (`agy`) | The official docs' way (Askorus is tested with it on Windows so far) | Run `agy` once and sign in with Google. Askorus picks from the models your plan offers: Gemini 4 Hydrogen (low, medium, high) on the free plan, and Gemini 4 Neon for Standard and Deep on a paid plan |
 
 After installing and signing in, run `askorus-agent check` on the PC: it shows, for each AI, whether it was found and is signed in. The app shows the same in Settings > the PC > connection check.
 
