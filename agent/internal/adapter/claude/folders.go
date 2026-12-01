@@ -47,3 +47,41 @@ func (a *Adapter) RecentFolders(ctx context.Context) ([]core.RecentFolder, error
 func isWorktree(p string) bool {
 	return strings.Contains(filepath.ToSlash(strings.ToLower(p)), "/.claude/worktrees/")
 }
+
+// splitWorktree splits a path inside <repo>/.claude/worktrees/<name> into
+// the repository folder and the worktree's name.
+func splitWorktree(p string) (repo, name string, ok bool) {
+	parts := strings.Split(filepath.ToSlash(p), "/")
+	for i := 1; i+2 < len(parts); i++ {
+		if strings.EqualFold(parts[i], ".claude") && strings.EqualFold(parts[i+1], "worktrees") && parts[i+2] != "" {
+			repo = filepath.FromSlash(strings.Join(parts[:i], "/"))
+			if !filepath.IsAbs(repo) {
+				repo = "" // e.g. a drive root; the name is still right
+			}
+			return repo, parts[i+2], true
+		}
+	}
+	return "", "", false
+}
+
+// worktreeOf says where a session works when its folder is a Claude Code
+// worktree, or nil (#77). The folder decides: a session that left its
+// worktree is back in the repository. The branches and the original folder
+// come from the transcript's last worktree-state line when that line is
+// about this worktree, else the path gives the name and the repository.
+func worktreeOf(folder string, ws *WorktreeState) *core.Worktree {
+	repo, name, ok := splitWorktree(folder)
+	if !ok {
+		return nil
+	}
+	w := &core.Worktree{Name: name, OriginalFolder: repo}
+	if ws != nil && core.InFolder(folder, ws.Path) {
+		w.Name = firstNonEmpty(ws.Name, name)
+		w.Branch = ws.Branch
+		w.OriginalBranch = ws.OriginalBranch
+		if filepath.IsAbs(ws.OriginalCwd) {
+			w.OriginalFolder = ws.OriginalCwd
+		}
+	}
+	return w
+}

@@ -476,3 +476,40 @@ func TestIT11Ask(t *testing.T) {
 		t.Errorf("mode code = %d %v", st, r)
 	}
 }
+
+// IT-30 A session Claude Code moved into a git worktree (#77): the list
+// says which worktree and where it came from, and once the worktree is gone
+// the session cannot open but still says it was a worktree.
+func TestIT30WorktreeSession(t *testing.T) {
+	p := newPhone(t, nil)
+	p.pair()
+	const wid = "30303030-3030-4030-8030-303030303030"
+	tree := filepath.Join(p.env.folder, ".claude", "worktrees", "probe")
+	os.MkdirAll(tree, 0o700)
+	dir := filepath.Join(p.env.projects, "work--claude-worktrees-probe")
+	os.MkdirAll(dir, 0o700)
+	state, _ := json.Marshal(map[string]any{"type": "worktree-state", "sessionId": wid, "worktreeSession": map[string]any{
+		"originalCwd": p.env.folder, "worktreePath": tree, "worktreeName": "probe",
+		"worktreeBranch": "worktree-probe", "originalBranch": "main",
+	}})
+	lines := string(state) + "\n" +
+		`{"type":"user","message":{"content":"x"},"timestamp":"2026-12-01T00:00:00.000Z","cwd":` + jsonString(tree) + `,"sessionId":"` + wid + `"}` + "\n"
+	os.WriteFile(filepath.Join(dir, wid+".jsonl"), []byte(lines), 0o600)
+
+	id := "claude:" + wid
+	s := p.sessions("")[id]
+	want := map[string]any{"name": "probe", "branch": "worktree-probe", "originalFolder": p.env.folder, "originalBranch": "main"}
+	if w, _ := s["worktree"].(map[string]any); fmt.Sprint(w) != fmt.Sprint(want) {
+		t.Fatalf("worktree = %v, want %v", s["worktree"], want)
+	}
+	if _, ok := p.sessions("")["claude:"+id1]["worktree"]; ok {
+		t.Error("a session in its own folder says worktree")
+	}
+
+	os.RemoveAll(tree)
+	s = p.sessions("")[id]
+	badges, _ := json.Marshal(s["badges"])
+	if !strings.Contains(string(badges), core.BadgeFolderMissing) || s["worktree"] == nil {
+		t.Errorf("worktree gone: badges %s, worktree %v", badges, s["worktree"])
+	}
+}

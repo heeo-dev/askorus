@@ -285,6 +285,56 @@ describe('session sheet', () => {
     expect(sheet().getByRole('header', { name: 'Fix the login bug' })).toBeTruthy();
   });
 
+  // #77: a session Claude Code moved into a git worktree says where its changes are.
+  test('a worktree session shows the copy, the original folder and how to change that folder directly', async () => {
+    agent.sessions = [
+      session({
+        id: 'claude:4',
+        title: 'Rename the button',
+        state: 'stopped',
+        folder: 'D:\\work\\shop\\.claude\\worktrees\\probe',
+        worktree: { name: 'probe', branch: 'worktree-probe', originalFolder: 'D:\\work\\shop', originalBranch: 'main' },
+      }),
+      session({
+        id: 'claude:5',
+        title: 'Gone copy',
+        state: 'history',
+        folder: 'D:\\work\\shop\\.claude\\worktrees\\old',
+        badges: ['folder_missing'],
+        openModes: [],
+        worktree: { name: 'old', originalFolder: 'D:\\work\\shop' },
+      }),
+    ];
+    const user = userEvent.setup();
+    await pairedPC();
+    await renderRouter(routes, { initialUrl: '/pcs' });
+    await user.press(await screen.findByText('Rename the button'));
+    expect(sheet().getByLabelText('Folder shop')).toBeTruthy();
+    expect(sheet().getByRole('header', { name: 'Where it works' })).toBeTruthy();
+    expect(sheet().getByText('Working copy (git worktree) probe · branch worktree-probe')).toBeTruthy();
+    expect(sheet().getByText('Original folder shop · branch main')).toBeTruthy();
+    expect(sheet().getByText(/Its changes are in this copy.*Keep folders open/)).toBeTruthy();
+    await user.press(sheet().getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByTestId('session-sheet')).toBeNull());
+
+    await user.press(screen.getByText('Gone copy'));
+    expect(sheet().getByText('Working copy (git worktree) old')).toBeTruthy();
+    expect(sheet().getByText(/working copy \(git worktree\) was deleted from the PC.*original folder is still there/)).toBeTruthy();
+    expect(sheet().queryByText(/Its changes are in this copy/)).toBeNull();
+    expect(sheet().queryByText(/This session's folder was deleted/)).toBeNull();
+  });
+
+  test('a session in its own folder has no worktree part', async () => {
+    const user = userEvent.setup();
+    await openPC();
+    await user.press(screen.getByText('Fix the login bug'));
+    expect(sheet().queryByTestId('session-worktree')).toBeNull();
+    await user.press(sheet().getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByTestId('session-sheet')).toBeNull());
+    await user.press(screen.getByText('Old experiment'));
+    expect(sheet().getByText(/This session's folder was deleted from the PC/)).toBeTruthy();
+  });
+
   test('opening a stopped session hands the link to the Claude app', async () => {
     const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
     const user = userEvent.setup();

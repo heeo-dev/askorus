@@ -85,9 +85,22 @@ type Session struct {
 	AttachCommand string    `json:"attachCommand,omitempty"`
 	Badges        []string  `json:"badges,omitempty"`
 	OpenModes     []string  `json:"openModes"`
+	// Worktree is set when Folder is a git worktree the AI moved the session
+	// into, so the app can say where its changes are (#77). Older apps
+	// leave it out.
+	Worktree *Worktree `json:"worktree,omitempty"`
 
 	// SearchText is matched by the q filter and never sent to the app.
 	SearchText string `json:"-"`
+}
+
+// Worktree is a copy of a git repository a session works in instead of the
+// repository's own folder (Claude Code's .claude/worktrees, #77).
+type Worktree struct {
+	Name           string `json:"name"`                     // the worktree folder's name
+	Branch         string `json:"branch,omitempty"`         // the worktree's branch, when known
+	OriginalFolder string `json:"originalFolder,omitempty"` // the folder it was made from
+	OriginalBranch string `json:"originalBranch,omitempty"` // that folder's branch then, when known
 }
 
 // AdapterInfo describes one adapter for GET /v1/info.

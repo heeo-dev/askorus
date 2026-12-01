@@ -460,6 +460,7 @@ func build(t Transcript, e agentEntry, hasEntry, agentsOK bool) core.Session {
 		SearchText: t.LastPrompt,
 		OpenModes:  []string{core.OpenModeOfficial},
 	}
+	s.Worktree = worktreeOf(s.Folder, t.Worktree)
 	switch {
 	case !agentsOK:
 		s.State = core.StateUnknown
