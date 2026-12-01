@@ -62,6 +62,55 @@ func TestRemoveWaitsForALongSettle(t *testing.T) {
 	}
 }
 
+// R-192 (#77): a session that moved into a git worktree with uncommitted
+// changes is kept by claude rm every time. Remove used to try again for
+// about 10 s and end in launch_failed ("starting claude failed" in the
+// app); it must say at once that the worktree has changes.
+func TestRemoveKeptWorktreeSaysSoAtOnce(t *testing.T) {
+	wait := rmRetryWait
+	rmRetryWait = time.Second // a retry would show in the time taken
+	t.Cleanup(func() { rmRetryWait = wait })
+	e := newLaunchEnv(t, []agentEntry{runningEntry})
+	wt := filepath.Join(e.folder, ".claude", "worktrees", "probe")
+	t.Setenv("ASKORUS_FAKE_RM_DIRTY", wt)
+	start := time.Now()
+	err := e.a.Remove(context.Background(), id1)
+	var ae *core.ActionError
+	if !errors.As(err, &ae) || ae.Code != core.ErrCodeWorktreeDirty || ae.Detail != wt {
+		t.Fatalf("remove = %v, want %s with the worktree folder", err, core.ErrCodeWorktreeDirty)
+	}
+	if d := time.Since(start); d >= rmRetryWait {
+		t.Errorf("remove took %v: it tried rm again", d)
+	}
+	var rms int
+	for _, c := range e.launches(t) {
+		if c.Args[0] == "rm" {
+			rms++
+		}
+	}
+	if rms != 1 {
+		t.Errorf("rm ran %d times, want 1", rms)
+	}
+}
+
+func TestKeptWorktree(t *testing.T) {
+	for _, c := range []struct {
+		out, folder string
+		kept        bool
+	}{
+		{"kept b313389f — its worktree is still at “C:\\r\\.claude\\worktrees\\x”\n  The worktree has uncommitted changes. Deleting it would lose them.\n", `C:\r\.claude\worktrees\x`, true},
+		{"kept ab — its worktree is still at \"/home/u/r/.claude/worktrees/x\"\n  The worktree has Uncommitted changes.\n", "/home/u/r/.claude/worktrees/x", true},
+		{"The worktree has uncommitted changes.\n", "", true},
+		{"session is still settling\n", "", false},
+		{"", "", false},
+	} {
+		folder, kept := keptWorktree(Result{Stdout: []byte(c.out)})
+		if folder != c.folder || kept != c.kept {
+			t.Errorf("keptWorktree(%q) = %q, %v; want %q, %v", c.out, folder, kept, c.folder, c.kept)
+		}
+	}
+}
+
 func TestOpenStoppedNeverHandsOutTheOldLink(t *testing.T) {
 	stopped := agentEntry{ID: "11111111", Kind: kindBackground, SessionID: id1, Name: "job one", State: "stopped"}
 	e := newLaunchEnv(t, []agentEntry{stopped}) // id1's transcript already has a link

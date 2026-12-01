@@ -109,6 +109,7 @@
   "badge.folder_missing": "폴더 없음",
   "badge.ask": "묻기",
   "error.session_folder_missing": "이 세션의 폴더가 PC에서 지워져 열 수 없습니다.",
+  "error.session_worktree_dirty": "이 세션이 작업한 사본(워크트리)에 커밋하지 않은 변경이 있어 지우지 않았습니다. 세션을 열어 Claude에게 커밋이나 정리를 맡기거나, PC에서 직접 정리한 뒤 다시 지우세요.",
   "sheet.folderMissing": "이 세션의 폴더가 PC에서 지워져 열 수 없습니다. 지우기로 목록에서 뺄 수 있습니다.",
   "sheet.recent": "최근 대화",
   "sheet.you": "질문",

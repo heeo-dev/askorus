@@ -54,6 +54,7 @@ var actionStatus = map[string]int{
 	core.ErrCodeAgentUnavailable: http.StatusServiceUnavailable,
 	core.ErrCodeServiceElevated:  http.StatusServiceUnavailable,
 	core.ErrCodeFolderMissing:    http.StatusGone,
+	core.ErrCodeWorktreeDirty:    http.StatusConflict,
 }
 
 // clip keeps the first n bytes of s, cut at a rune boundary.

@@ -29,6 +29,7 @@ import (
 //	ASKORUS_FAKE_NOLINK     "1": --bg never writes a remote link
 //	ASKORUS_FAKE_STOP_DROPS "1": stop also drops the session from the list
 //	ASKORUS_FAKE_RM_BUSY    file: while it exists, rm fails once (and deletes it)
+//	ASKORUS_FAKE_RM_DIRTY   folder: rm keeps the session, its worktree has uncommitted changes
 //	ASKORUS_FAKE_EXIT       exit code
 //	ASKORUS_FAKE_SLEEP      duration to sleep first
 //	ASKORUS_FAKE_INIT       session id of an init event printed before the sleep
@@ -324,6 +325,15 @@ func fakeStopRemove(verb, target string) int {
 			}
 			return 1
 		}
+	}
+	// ASKORUS_FAKE_RM_DIRTY names a worktree folder with uncommitted
+	// changes: rm keeps the session and says so, every time (Claude Code
+	// 2.1.332, #77).
+	if wt := os.Getenv("ASKORUS_FAKE_RM_DIRTY"); verb == "rm" && wt != "" {
+		fmt.Printf("kept %s — its worktree is still at “%s”\n", target, wt)
+		fmt.Println("  The worktree has uncommitted changes. Deleting it would lose them.")
+		fmt.Printf("  commit or stash them and run 'claude rm %s' again, or remove the session from 'claude agents' (ctrl+x twice) to discard them\n", target)
+		return 1
 	}
 	state := fakeLoadState()
 	out := state[:0]
