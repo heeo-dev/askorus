@@ -32,7 +32,7 @@ func TestPhotosNeedNoHooks(t *testing.T) {
 			cfg := t.TempDir()
 			setup(cfg)
 			a := New(Options{Path: exe, ConfigDir: cfg})
-			if a.SeesImages("gemini-3.8-flash") || a.ImageModels().All {
+			if a.SeesImages("gemini-4-hydrogen") || a.ImageModels().All {
 				t.Fatal("agy takes photos with a hook or a plugin")
 			}
 			folder := t.TempDir()
@@ -41,7 +41,7 @@ func TestPhotosNeedNoHooks(t *testing.T) {
 			}
 			judgeDir := core.JudgeFolder(folder)
 			os.MkdirAll(judgeDir, 0o700)
-			if _, err := a.Synthesize(context.Background(), core.SynthRequest{Folder: judgeDir, Prompt: "x", Model: "gemini-3.8-flash", Images: keptPhotos(t)}); core.ErrorCode(err) != core.ErrCodeInternal {
+			if _, err := a.Synthesize(context.Background(), core.SynthRequest{Folder: judgeDir, Prompt: "x", Model: "gemini-4-hydrogen", Images: keptPhotos(t)}); core.ErrorCode(err) != core.ErrCodeInternal {
 				t.Errorf("writer with photos = %v", err)
 			}
 			if n := len(fakecli.Calls(t)); n != 0 {
@@ -53,7 +53,7 @@ func TestPhotosNeedNoHooks(t *testing.T) {
 	cfg := t.TempDir()
 	os.WriteFile(filepath.Join(cfg, "hooks.json"), []byte(`{"hooks":{"PreToolUse":[]}}`), 0o600)
 	os.MkdirAll(filepath.Join(cfg, "plugins"), 0o700)
-	if a := New(Options{Path: "x", ConfigDir: cfg}); !a.SeesImages("gemini-3.8-flash") {
+	if a := New(Options{Path: "x", ConfigDir: cfg}); !a.SeesImages("gemini-4-hydrogen") {
 		t.Error("empty hooks and plugins took photos away")
 	}
 }

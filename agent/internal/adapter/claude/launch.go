@@ -312,8 +312,16 @@ func (a *Adapter) Remove(ctx context.Context, id string) error {
 	for attempt := 0; ; attempt++ {
 		res, err = a.runner.Run(ctx, "", "rm", firstNonEmpty(e.ID, id))
 		a.Invalidate()
-		if err == nil || !a.inAgents(ctx, id) {
-			return nil // removed, or gone anyway
+		if err == nil {
+			return nil
+		}
+		// A worktree with uncommitted changes is kept, every time: say so
+		// at once instead of trying again for 10 s (#77, R-192).
+		if folder, kept := keptWorktree(res); kept {
+			return core.Fail(core.ErrCodeWorktreeDirty, folder)
+		}
+		if !a.inAgents(ctx, id) {
+			return nil // gone anyway
 		}
 		if attempt == rmRetries || !sleepCtx(ctx, rmRetryWait) {
 			detail := tail(res, 300)
@@ -323,6 +331,28 @@ func (a *Adapter) Remove(ctx context.Context, id string) error {
 			return core.Fail(core.ErrCodeLaunchFailed, detail)
 		}
 	}
+}
+
+// keptWorktree reports whether claude rm refused because the session's git
+// worktree has uncommitted changes, and the worktree folder it names.
+// Claude Code 2.1.332 prints, exit code 1 (2026-12-02):
+//
+//	kept b313389f — its worktree is still at “<repo>\.claude\worktrees\x”
+//	  The worktree has uncommitted changes. Deleting it would lose them.
+func keptWorktree(res Result) (folder string, kept bool) {
+	out := string(res.Stdout) + "\n" + string(res.Stderr)
+	if !strings.Contains(strings.ToLower(out), "uncommitted changes") {
+		return "", false
+	}
+	for _, q := range [][2]string{{"“", "”"}, {`"`, `"`}} {
+		if i := strings.Index(out, q[0]); i >= 0 {
+			rest := out[i+len(q[0]):]
+			if j := strings.Index(rest, q[1]); j > 0 && !strings.ContainsAny(rest[:j], "\r\n") {
+				return rest[:j], true
+			}
+		}
+	}
+	return "", true
 }
 
 // Settling took longer than three tries 2 s apart once (E2E-04, 10-28

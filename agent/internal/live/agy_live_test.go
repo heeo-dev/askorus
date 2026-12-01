@@ -210,8 +210,8 @@ func TestLT17Agy(t *testing.T) {
 	const noDeny = `{"agentMode":"","toolPermission":"request-review","allowNonWorkspaceAccess":false,"disableSlashCommands":true,` +
 		`"permissions":{"allow":[],"deny":[]}}`
 	tail := []string{"--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--settings"}
-	bare("deny rules only", append([]string{"--model", "gemini-3.8-flash-low"}, append(tail, denyOnly)...))
-	bare("agent file only", append([]string{"--agent", "askorus-ask", "--model", "gemini-3.8-flash-low"}, append(tail, noDeny)...))
+	bare("deny rules only", append([]string{"--model", "gemini-4-hydrogen-low"}, append(tail, denyOnly)...))
+	bare("agent file only", append([]string{"--agent", "askorus-ask", "--model", "gemini-4-hydrogen-low"}, append(tail, noDeny)...))
 }
 
 // fileURLRe is a file URL in an answer ("file:///C:/…", "FILE:/…"), not

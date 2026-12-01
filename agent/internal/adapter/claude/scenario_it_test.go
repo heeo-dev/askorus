@@ -334,11 +334,22 @@ func TestIT06NewSessionFolders(t *testing.T) {
 	}
 }
 
-// IT-07 Remove hides a session from the list.
+// IT-07 Remove hides a session from the list. A session whose git
+// worktree has uncommitted changes is kept: 409 session_worktree_dirty at
+// once, and it stays listed (#77, R-192).
 func TestIT07Remove(t *testing.T) {
 	p := newPhone(t, []agentEntry{stoppedEntry})
 	p.pair()
 	id := "claude:" + id2
+	t.Setenv("ASKORUS_FAKE_RM_DIRTY", filepath.Join(p.env.folder, ".claude", "worktrees", "probe"))
+	st, r := p.call("DELETE", "/v1/sessions/"+id, nil)
+	if code, _ := r["error"].(map[string]any)["code"].(string); st != 409 || code != core.ErrCodeWorktreeDirty {
+		t.Fatalf("delete with a dirty worktree = %d %v", st, r)
+	}
+	if _, ok := p.sessions("")[id]; !ok {
+		t.Error("a kept session left the list")
+	}
+	t.Setenv("ASKORUS_FAKE_RM_DIRTY", "")
 	if st, _ := p.call("DELETE", "/v1/sessions/"+id, nil); st != 200 {
 		t.Fatalf("delete = %d", st)
 	}

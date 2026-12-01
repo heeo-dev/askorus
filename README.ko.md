@@ -78,7 +78,7 @@ Askorus는 PC에 설치한 각 AI의 공식 CLI(터미널 프로그램)로 묻�
 | [Claude Code](https://code.claude.com/docs/en/setup) | Windows: `irm https://claude.ai/install.ps1 \| iex`<br>macOS, Linux: `curl -fsSL https://claude.ai/install.sh \| bash` | `claude auth login` (Claude 유료 요금제가 필요합니다) |
 | [Codex](https://developers.openai.com/codex/cli) | Windows: `powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 \| iex"`<br>macOS, Linux: `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `codex login` |
 | [OpenCode](https://opencode.ai/docs) | 공식 문서의 운영체제별 방법(Windows는 내려받기) | `opencode auth login`을 실행하고 쓰는 모델의 공급자를 고릅니다(Askorus의 기본은 OpenCode Go). `opencode`를 실행하고 `/connect`도 됩니다 |
-| [Antigravity CLI](https://antigravity.google/docs/features?tab=cli) (`agy`) | 공식 문서의 방법(Askorus는 아직 Windows에서만 시험함) | `agy`를 한 번 실행해 Google로 로그인합니다. Askorus는 Gemini 3.8 Flash(낮음·중간·높음)로 묻습니다 |
+| [Antigravity CLI](https://antigravity.google/docs/features?tab=cli) (`agy`) | 공식 문서의 방법(Askorus는 아직 Windows에서만 시험함) | `agy`를 한 번 실행해 Google로 로그인합니다. Askorus는 요금제가 주는 모델에서 고릅니다. 무료는 Gemini 4 Hydrogen(낮음·중간·높음), 유료는 '기본'과 '깊게'에 Gemini 4 Neon을 씁니다 |
 
 설치하고 로그인한 뒤 PC에서 `askorus-agent check`를 실행하면, 찾았는지와 로그인되어 있는지를 AI마다 보여 줍니다. 앱의 설정 > PC > 연결 진단에도 나옵니다.
 

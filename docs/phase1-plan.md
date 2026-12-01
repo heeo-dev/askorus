@@ -168,7 +168,7 @@ Askorus/
 - 실행기 허용 목록: `--bg`, `--resume <id>`, `--remote-control [이름]`, `-n <이름>`, `--model`, `--effort`, `stop <id>`, `rm <id>`, `logs <id>`만. 값은 `-`로 시작할 수 없다. 권한 플래그 거부 목록은 그대로 먼저 본다.
 - 실행 규칙 5가지(설계 '실행 규칙')와 원격 링크 20초 대기. 재개는 세션의 원래 폴더에서 실행한다(claude가 폴더 기준으로 세션을 찾음). 멈춘 bg 세션은 플래그 없이 재개한다. 멈춘 뒤에는 프로세스가 사라질 때까지 기다린다. 세션마다 한 번에 동작 하나만.
 - 'Workspace not trusted'를 잡아 `workspace_not_trusted`(412)로 알린다.
-- API: `POST /v1/sessions/{id}/open`, `POST /v1/sessions {folder, name, model, effort}`, `POST /v1/sessions/{id}/stop`, `DELETE /v1/sessions/{id}`, `GET /v1/folders`. 오류 코드와 상태: 없음 404, 진행 중 409, 터미널 아닌 세션 멈추기 409, 상태 모름 503, 신뢰 안 됨 412, 링크 시간 초과 504, 실행 실패 502.
+- API: `POST /v1/sessions/{id}/open`, `POST /v1/sessions {folder, name, model, effort}`, `POST /v1/sessions/{id}/stop`, `DELETE /v1/sessions/{id}`, `GET /v1/folders`. 오류 코드와 상태: 없음 404, 진행 중 409, 터미널 아닌 세션 멈추기 409, 상태 모름 503, 신뢰 안 됨 412, 링크 시간 초과 504, 실행 실패 502. 지우려는 세션의 워크트리에 커밋하지 않은 변경이 있어 `claude rm`이 남기면 `session_worktree_dirty` 409(#77, 다시 시도하지 않음).
 - capability: claude를 찾으면 `list`·`start`·`resume`·`stop`·`remove`·`open_official`.
 - 명령줄: `folders [list|add|remove]`, `open`, `new`, `stop`, `rm`, `hidden`. `folders add`는 실행 중인 서버에도 바로 반영된다.
 - 시험 페이지: 세션마다 열기·멈추기·지우기(두 번 확인) 버튼, 새 세션 폼.

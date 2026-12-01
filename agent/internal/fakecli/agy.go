@@ -49,7 +49,7 @@ var AgyModes = []string{AgyNormal, AgyRetry, AgyCapacity, AgyBadTool, AgyWrongAg
 // words of 2026-11-18; the usage limit and the sign-in are not seen yet
 // and follow agy's AGY_ERROR shape.
 const (
-	CapacityAgy   = "API error (attempt 1): UNAVAILABLE (code 503): No capacity available for model gemini-3.8-flash-medium on the server"
+	CapacityAgy   = "API error (attempt 1): UNAVAILABLE (code 503): No capacity available for model gemini-4-hydrogen-medium on the server"
 	UsageLimitAgy = "API error: RESOURCE_EXHAUSTED (code 429): You have reached your weekly limit for Gemini models."
 	SignedOutAgy  = "API error: UNAUTHENTICATED (code 401): Request had invalid authentication credentials. Sign in again."
 	DeniedAgy     = `jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.`
@@ -59,14 +59,13 @@ const (
 	AgyResetTime = "2026-11-25T07:21:31Z"
 )
 
-// AgyModels are what `agy models` lists, as on 2026-11-18.
+// AgyModels are what `agy models` lists, as 1.5.13 did on 2026-12-02 (#78:
+// Gemini 3.8 Flash and the Claude and GPT-OSS models were gone).
 var AgyModels = []string{
-	"gemini-3.8-flash-high\tGemini 3.8 Flash (High)",
-	"gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)",
-	"gemini-3.8-flash-low\tGemini 3.8 Flash (Low)",
-	"claude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)",
-	"claude-opus-4-6-thinking\tClaude Opus 4.6 (Thinking)",
-	"gpt-oss-120b-medium\tGPT-OSS 120B (Medium)",
+	"gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)",
+	"gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)",
+	"gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)",
+	"gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)",
 }
 
 func agyMode() (string, error) {

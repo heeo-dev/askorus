@@ -31,7 +31,7 @@ var NewerModes = []string{NewerNone, NewerList, NewerRefuse}
 const (
 	NewerCodex    = "gpt-6.2-sol"                     // Sol, after gpt-6.1-sol
 	NewerOpenCode = "opencode-go/deepseek-v4.2-flash" // Flash, after v4.1
-	NewerAgy      = "gemini-3.9-flash"                // Flash, after 3.8
+	NewerAgy      = "gemini-4.1-hydrogen"             // Hydrogen, after 4
 )
 
 func newerMode(role string) (string, error) {
@@ -102,15 +102,55 @@ func codexRefused(model string) int {
 	return codexFail(inner)
 }
 
-// agyModelLines are what `agy models` lists with the newer mode.
+// EnvAgyPlan is the plan the fake agy's account is on, which sets what
+// `agy models` lists (#78): "free" (the default) AgyModels, Hydrogen only;
+// "paid" Neon and Carbon too (AgyPaidModels, as the docs give a paid
+// Google AI Pro plan); "unknown" only a model of a name the agent does
+// not know (AgyUnknownModels).
+const EnvAgyPlan = "ASKORUS_FAKE_AGY_PLAN"
+
+// Plans of ASKORUS_FAKE_AGY_PLAN.
+const (
+	AgyPlanFree    = "free"
+	AgyPlanPaid    = "paid"
+	AgyPlanUnknown = "unknown"
+)
+
+// AgyPaidModels are listed besides AgyModels on the paid plan.
+var AgyPaidModels = []string{
+	"gemini-4-neon-high\tGemini 4 Neon (High)",
+	"gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
+	"gemini-4-neon-medium\tGemini 4 Neon (Medium)",
+	"gemini-4-neon-low\tGemini 4 Neon (Low)",
+	"gemini-4-carbon-high\tGemini 4 Carbon (High)",
+	"gemini-4-carbon-medium\tGemini 4 Carbon (Medium)",
+	"gemini-4-carbon-low\tGemini 4 Carbon (Low)",
+	"claude-opus-5-5-thinking\tClaude Opus 5.5 (Thinking)",
+}
+
+// AgyUnknownModels are all the unknown plan lists.
+var AgyUnknownModels = []string{
+	"gemini-5-xenon-high\tGemini 5 Xenon (High)",
+	"gemini-5-xenon-low\tGemini 5 Xenon (Low)",
+}
+
+// agyModelLines are what `agy models` lists with the plan and the newer
+// mode.
 func agyModelLines() []string {
+	base := AgyModels
+	switch os.Getenv(EnvAgyPlan) {
+	case AgyPlanPaid:
+		base = append(slices.Clone(AgyPaidModels), AgyModels...)
+	case AgyPlanUnknown:
+		return AgyUnknownModels
+	}
 	mode, _ := newerMode(RoleAgy)
 	if mode == NewerNone {
-		return AgyModels
+		return base
 	}
 	return append([]string{
-		NewerAgy + "-high\tGemini 3.9 Flash (High)",
-		NewerAgy + "-medium\tGemini 3.9 Flash (Medium)",
-		NewerAgy + "-low\tGemini 3.9 Flash (Low)",
-	}, AgyModels...)
+		NewerAgy + "-high\tGemini 4.1 Hydrogen (High)",
+		NewerAgy + "-medium\tGemini 4.1 Hydrogen (Medium)",
+		NewerAgy + "-low\tGemini 4.1 Hydrogen (Low)",
+	}, base...)
 }

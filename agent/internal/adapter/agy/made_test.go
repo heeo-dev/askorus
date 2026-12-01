@@ -35,7 +35,7 @@ func TestAskWithPicturesRunsTheDrawAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := fakecli.Calls(t)[0]
-	if !slices.Equal(c.Args, runArgs(drawAgent, askSettings, "gemini-3.8-flash-medium", "")) || c.Dir != filepath.Join(folder, FolderName) {
+	if !slices.Equal(c.Args, runArgs(drawAgent, askSettings, "gemini-4-hydrogen-medium", "")) || c.Dir != filepath.Join(folder, FolderName) {
 		t.Fatalf("call = %q in %q", c.Args, c.Dir)
 	}
 	if b, err := os.ReadFile(filepath.Join(c.Dir, ".agents", "agents", drawAgent+".md")); err != nil || string(b) != drawAgentFile {
@@ -69,7 +69,7 @@ func TestAskWithPicturesRunsTheDrawAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := fakecli.Calls(t)[1]; !slices.Equal(c.Args, runArgs(drawAgent, askSettings, "gemini-3.8-flash-medium", r.SessionID)) {
+	if c := fakecli.Calls(t)[1]; !slices.Equal(c.Args, runArgs(drawAgent, askSettings, "gemini-4-hydrogen-medium", r.SessionID)) {
 		t.Errorf("follow-up args = %q", c.Args)
 	}
 	if len(r2.Made) != 1 || slices.ContainsFunc(r.Made, func(f core.MadeFile) bool { return f.Path == r2.Made[0].Path }) {
@@ -120,7 +120,7 @@ func TestAskWithPhotosAndPicturesRunsThePhotoDrawAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := fakecli.Calls(t)[0]
-	if !slices.Equal(c.Args, runArgs(photoDrawAgent, photoSettings, "gemini-3.8-flash-medium", "")) {
+	if !slices.Equal(c.Args, runArgs(photoDrawAgent, photoSettings, "gemini-4-hydrogen-medium", "")) {
 		t.Errorf("args = %q", c.Args)
 	}
 	if len(r.Made) != 1 || !strings.Contains(r.Answer, "[photos: 2]") {
@@ -210,15 +210,15 @@ func TestMakesAndCheckArgs(t *testing.T) {
 		t.Error("a relative brain folder was taken")
 	}
 	for _, args := range [][]string{
-		runArgs(drawAgent, askSettings, "gemini-3.8-flash-medium", ""),
-		runArgs(photoDrawAgent, photoSettings, "gemini-3.8-flash-medium", ""),
+		runArgs(drawAgent, askSettings, "gemini-4-hydrogen-medium", ""),
+		runArgs(photoDrawAgent, photoSettings, "gemini-4-hydrogen-medium", ""),
 	} {
 		if err := checkArgs(args); err != nil {
 			t.Errorf("checkArgs(%q) = %v", args, err)
 		}
 	}
 	// A draw agent with the photo settings (reads allowed) is not one of them.
-	if err := checkArgs(runArgs(drawAgent, photoSettings, "gemini-3.8-flash-medium", "")); err == nil {
+	if err := checkArgs(runArgs(drawAgent, photoSettings, "gemini-4-hydrogen-medium", "")); err == nil {
 		t.Error("the draw agent with reads allowed was taken")
 	}
 }

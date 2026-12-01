@@ -126,7 +126,7 @@ func checkSynthArgs(args []string) error {
 }
 
 // hasLevel reports whether model already names its level
-// ("gemini-3.8-flash-high"), as a model of the settings' own may.
+// ("gemini-4-hydrogen-high"), as a model of the settings' own may.
 func hasLevel(model string) bool {
 	for e := range efforts {
 		if strings.HasSuffix(model, "-"+e) {

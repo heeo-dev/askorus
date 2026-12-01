@@ -28,8 +28,8 @@ func TestIT24Agy(t *testing.T) {
 		if !ai.Available || ai.Version != "1.5.10" || !slices.Contains(ai.Capabilities, core.CapAsk) || len(ai.Notices) != 0 {
 			t.Errorf("agy info %+v", ai)
 		}
-		if ai.Ask == nil || ai.Ask.Tiers[core.TierQuick] != (core.AskModel{Model: "gemini-3.8-flash", Effort: "low"}) ||
-			!slices.Equal(ai.Ask.Efforts["gemini-3.8-flash"], []string{"low", "medium", "high"}) || ai.Ask.Images == nil || !ai.Ask.Images.All {
+		if ai.Ask == nil || ai.Ask.Tiers[core.TierQuick] != (core.AskModel{Model: "gemini-4-hydrogen", Effort: "low"}) ||
+			!slices.Equal(ai.Ask.Efforts["gemini-4-hydrogen"], []string{"low", "medium", "high", "xhigh"}) || ai.Ask.Images == nil || !ai.Ask.Images.All {
 			t.Errorf("agy ask info %+v", ai.Ask)
 		}
 		if len(ai.Usage) != 1 || ai.Usage[0].Name != "Gemini Models" || ai.Usage[0].ResetAt != fakecli.AgyResetTime {
@@ -46,7 +46,7 @@ func TestIT24Agy(t *testing.T) {
 				}
 			}
 		}
-		if part == nil || !strings.HasPrefix(part.answer, "fake agy: ") || !strings.HasPrefix(part.session, "agy:") || part.model != "gemini-3.8-flash-low" {
+		if part == nil || !strings.HasPrefix(part.answer, "fake agy: ") || !strings.HasPrefix(part.session, "agy:") || part.model != "gemini-4-hydrogen-low" {
 			t.Fatalf("agy part %+v", part)
 		}
 		c := lastCall(t, fakecli.RoleAgy)

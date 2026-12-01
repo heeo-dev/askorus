@@ -84,6 +84,10 @@ const (
 	// The folder a stopped or history session ran in is gone from the PC,
 	// so it cannot be resumed.
 	ErrCodeFolderMissing = "session_folder_missing"
+	// claude rm kept the session because its git worktree (a session that
+	// moved into .claude/worktrees) has uncommitted changes; trying again
+	// gives the same answer (#77). The detail is the worktree folder.
+	ErrCodeWorktreeDirty = "session_worktree_dirty"
 )
 
 // BadgeFolderMissing marks a session that can no longer be opened because

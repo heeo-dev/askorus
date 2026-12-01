@@ -547,7 +547,7 @@ func setEnv(t testing.TB, role string) {
 	t.Setenv(EnvRole, role)
 	t.Setenv(EnvRecord, t.TempDir())
 	t.Setenv(EnvState, t.TempDir())
-	for _, k := range []string{EnvSynth, EnvSleep, EnvVersion, EnvFail, EnvAnswers, EnvAsk, EnvDebate, EnvUsage, EnvNewer} {
+	for _, k := range []string{EnvSynth, EnvSleep, EnvVersion, EnvFail, EnvAnswers, EnvAsk, EnvDebate, EnvUsage, EnvNewer, EnvAgyPlan} {
 		t.Setenv(k, "")
 	}
 }

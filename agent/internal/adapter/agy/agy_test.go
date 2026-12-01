@@ -65,14 +65,14 @@ func TestLockSettings(t *testing.T) {
 }
 
 func TestArgs(t *testing.T) {
-	got := askArgs("gemini-3.8-flash-low", "")
-	want := []string{"--agent", "askorus-ask", "--model", "gemini-3.8-flash-low", "--input-format", "stream-json",
+	got := askArgs("gemini-4-hydrogen-low", "")
+	want := []string{"--agent", "askorus-ask", "--model", "gemini-4-hydrogen-low", "--input-format", "stream-json",
 		"--output-format", "stream-json", "--disable-slash-commands", "--settings", wantAskSettings}
 	if !slices.Equal(got, want) {
 		t.Fatalf("askArgs = %q", got)
 	}
 	conv := "0f3b5391-6d93-4cda-96c7-c453a27fc063"
-	resumed := askArgs("gemini-3.8-flash-high", conv)
+	resumed := askArgs("gemini-4-hydrogen-high", conv)
 	if !slices.Equal(resumed[4:6], []string{"--conversation", conv}) {
 		t.Errorf("resumed = %q", resumed)
 	}
@@ -88,7 +88,7 @@ func TestArgs(t *testing.T) {
 		"claude model":   askArgs("claude-sonnet-4-6", ""),
 		"flag model":     askArgs("-p", ""),
 		"upper model":    askArgs("Gemini-3.8-Flash", ""),
-		"bad conv":       askArgs("gemini-3.8-flash-low", "../x"),
+		"bad conv":       askArgs("gemini-4-hydrogen-low", "../x"),
 		"other settings": slices.Concat(got[:len(got)-1], []string{lockSettings(false, false)}),
 		"prompt":         append(slices.Clone(got), "-p", "hello"),
 		"swapped":        slices.Concat(got[2:4], got[0:2], got[4:]),
@@ -102,20 +102,20 @@ func TestArgs(t *testing.T) {
 }
 
 func TestModels(t *testing.T) {
-	if got := cliModel("gemini-3.8-flash", "low"); got != "gemini-3.8-flash-low" {
+	if got := cliModel("gemini-4-hydrogen", "low"); got != "gemini-4-hydrogen-low" {
 		t.Errorf("cliModel = %q", got)
 	}
-	if got := cliModel("gemini-3.8-flash-high", ""); got != "gemini-3.8-flash-high" {
+	if got := cliModel("gemini-4-hydrogen-high", ""); got != "gemini-4-hydrogen-high" {
 		t.Errorf("cliModel without level = %q", got)
 	}
 	a := &Adapter{}
 	tiers := a.AskTiers()
 	for tier, want := range map[string]string{core.TierQuick: "low", core.TierStandard: "medium", core.TierDeep: "high"} {
-		if m := tiers[tier]; m.Model != "gemini-3.8-flash" || m.Effort != want {
+		if m := tiers[tier]; m.Model != "gemini-4-hydrogen" || m.Effort != want {
 			t.Errorf("%s = %+v", tier, m)
 		}
 	}
-	if e := a.AskEfforts()["gemini-3.8-flash"]; !slices.Equal(e, []string{"low", "medium", "high"}) {
+	if e := a.AskEfforts()["gemini-4-hydrogen"]; !slices.Equal(e, []string{"low", "medium", "high", "xhigh"}) {
 		t.Errorf("efforts = %q", e)
 	}
 	// A model of the settings' own brings its own level, or none.
@@ -124,7 +124,7 @@ func TestModels(t *testing.T) {
 	if m := tiers[core.TierDeep]; m.Model != "gemini-4-hydrogen-xhigh" || m.Effort != "" {
 		t.Errorf("deep = %+v", m)
 	}
-	if m := tiers[core.TierQuick]; m.Model != "gemini-3.8-flash" || m.Effort != "medium" {
+	if m := tiers[core.TierQuick]; m.Model != "gemini-4-hydrogen" || m.Effort != "medium" {
 		t.Errorf("quick = %+v", m)
 	}
 	if got := (&Adapter{}).DisplayName(); got != "Antigravity" {
@@ -278,7 +278,7 @@ func TestAsk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(r.Answer, "fake agy: ") || !conversationRe.MatchString(r.SessionID) || r.Model != "gemini-3.8-flash-medium" || r.InputTokens != 2100 || r.OutputTokens != 40 {
+	if !strings.HasPrefix(r.Answer, "fake agy: ") || !conversationRe.MatchString(r.SessionID) || r.Model != "gemini-4-hydrogen-medium" || r.InputTokens != 2100 || r.OutputTokens != 40 {
 		t.Errorf("result = %+v", r)
 	}
 	calls := fakecli.Calls(t)
@@ -289,7 +289,7 @@ func TestAsk(t *testing.T) {
 	if c.Dir != filepath.Join(folder, FolderName) {
 		t.Errorf("dir = %q", c.Dir)
 	}
-	if !slices.Equal(c.Args, askArgs("gemini-3.8-flash-medium", "")) {
+	if !slices.Equal(c.Args, askArgs("gemini-4-hydrogen-medium", "")) {
 		t.Errorf("args = %q", c.Args)
 	}
 	for _, arg := range c.Args {
@@ -303,15 +303,15 @@ func TestAsk(t *testing.T) {
 
 	// A follow-up carries the conversation on; quick and deep pick their models.
 	r2, err := ask(t, a, core.AskRequest{Folder: folder, Resume: r.SessionID, Tier: core.TierQuick})
-	if err != nil || r2.SessionID != r.SessionID || r2.Model != "gemini-3.8-flash-low" {
+	if err != nil || r2.SessionID != r.SessionID || r2.Model != "gemini-4-hydrogen-low" {
 		t.Errorf("follow-up = %+v %v", r2, err)
 	}
-	if c := fakecli.Calls(t); !slices.Equal(c[1].Args, askArgs("gemini-3.8-flash-low", r.SessionID)) {
+	if c := fakecli.Calls(t); !slices.Equal(c[1].Args, askArgs("gemini-4-hydrogen-low", r.SessionID)) {
 		t.Errorf("follow-up args = %q", c[1].Args)
 	}
 	// The app's own pick of model and level.
-	r3, err := ask(t, a, core.AskRequest{Folder: folder, Model: "gemini-3.8-flash", Effort: "high"})
-	if err != nil || r3.Model != "gemini-3.8-flash-high" {
+	r3, err := ask(t, a, core.AskRequest{Folder: folder, Model: "gemini-4-hydrogen", Effort: "high"})
+	if err != nil || r3.Model != "gemini-4-hydrogen-high" {
 		t.Errorf("own pick = %+v %v", r3, err)
 	}
 	// A one-off ask (a debate turn) carries nothing on.
