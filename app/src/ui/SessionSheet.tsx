@@ -10,7 +10,7 @@ import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'rea
 import { agentName } from '@/api/agents';
 import { type AgentClient, CancelledError } from '@/api/client';
 import { openRemoteUrl } from '@/api/remoteUrl';
-import type { OpenResult, Preview, Session } from '@/api/types';
+import type { OpenResult, Preview, Session, Worktree } from '@/api/types';
 import { errorText, has, label, t } from '@/i18n';
 
 import { Avatar } from './Avatar';
@@ -163,7 +163,9 @@ export function SessionSheet({
 
   const status = sessionStatus(session);
   const when = ago(session.lastActive);
-  const folder = folderName(session.folder);
+  // A worktree session is named by the folder it came from, not by its copy (#77).
+  const folder = folderName(session.worktree?.originalFolder || session.folder);
+  const folderMissing = session.badges?.includes('folder_missing') ?? false;
   const badges = (session.badges ?? []).map((b) => label('badge', b));
   const canOpen = can('open_official') && session.openModes.includes('official');
   const canStop = session.state === 'running' && can('stop');
@@ -234,6 +236,8 @@ export function SessionSheet({
               ) : null}
             </View>
 
+            {session.worktree ? <WorktreePlace worktree={session.worktree} gone={folderMissing} /> : null}
+
             {preview ? (
               <Recent agent={session.agent} preview={preview} />
             ) : session.lastPrompt ? (
@@ -247,7 +251,7 @@ export function SessionSheet({
               </View>
             ) : null}
 
-            {session.badges?.includes('folder_missing') ? <Text style={s.note}>{t('sheet.folderMissing')}</Text> : null}
+            {folderMissing ? <Text style={s.note}>{t(session.worktree ? 'sheet.worktreeMissing' : 'sheet.folderMissing')}</Text> : null}
             {note ? (
               <View style={s.noteRow}>
                 {busy === 'open' ? <Spinner size={16} /> : null}
@@ -335,6 +339,34 @@ function Bubble({ text }: { text: string }) {
   );
 }
 
+// Where a session moved into a git worktree works (#77): the copy and its
+// branch, the folder it came from, and that its changes are in the copy.
+// The one line on keeping the folder open is the way to change the
+// original folder directly (a folder server with same-dir is not moved).
+function WorktreePlace({ worktree, gone }: { worktree: Worktree; gone: boolean }) {
+  const s = styles(useTheme());
+  const withBranch = (text: string, branch?: string) => (branch ? `${text} · ${t('sheet.worktreeBranch', { branch })}` : text);
+  const original = folderName(worktree.originalFolder);
+  return (
+    <View style={s.section} testID="session-worktree">
+      <Text style={s.sectionTitle} accessibilityRole="header">
+        {t('sheet.worktree')}
+      </Text>
+      <View style={[s.card, s.place]}>
+        <Text style={s.placeText} selectable>
+          {withBranch(t('sheet.worktreeCopy', { name: worktree.name }), worktree.branch)}
+        </Text>
+        {original ? (
+          <Text style={s.placeSub} selectable>
+            {withBranch(t('sheet.worktreeOriginal', { name: original }), worktree.originalBranch)}
+          </Text>
+        ) : null}
+        {gone ? null : <Text style={s.placeSub}>{t('sheet.worktreeNote')}</Text>}
+      </View>
+    </View>
+  );
+}
+
 // The last question as a bubble on the right, the answer under the AI's
 // avatar with the tools it used (F-PC-Session 최근 대화).
 function Recent({ agent, preview }: { agent: string; preview: Preview }) {
@@ -396,6 +428,9 @@ const styles = themed((th) =>
     section: { gap: 8, paddingHorizontal: 20 },
     sectionTitle: { fontSize: 13, fontWeight: '500', lineHeight: 18, color: th.caption },
     card: { gap: 12, padding: 14, borderRadius: 16, backgroundColor: th.bg },
+    place: { gap: 6 },
+    placeText: { fontSize: 14, lineHeight: 20.3, color: th.text },
+    placeSub: { fontSize: 13, lineHeight: 18.9, color: th.textSub },
     bubbleRow: { flexDirection: 'row', justifyContent: 'flex-end' },
     bubble: {
       maxWidth: 260,

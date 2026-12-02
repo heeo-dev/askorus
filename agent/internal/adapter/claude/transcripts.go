@@ -27,7 +27,21 @@ type Transcript struct {
 	RemoteURLAt time.Time // when the last remote link line was written
 	LastPrompt  string
 	Entrypoint  string
+	Worktree    *WorktreeState // the last worktree-state line, nil after leaving one
 }
+
+// WorktreeState is what Claude Code writes on entering a git worktree
+// (type "worktree-state"; worktreeSession is null after leaving it, #77).
+type WorktreeState struct {
+	Path           string `json:"worktreePath"`
+	Name           string `json:"worktreeName"`
+	Branch         string `json:"worktreeBranch"`
+	OriginalCwd    string `json:"originalCwd"`
+	OriginalBranch string `json:"originalBranch"`
+}
+
+// worktreeFieldRunes bounds the names and branches kept from a transcript.
+const worktreeFieldRunes = 200
 
 // searchPromptRunes is how much of the last prompt is kept for searching.
 const searchPromptRunes = 200
@@ -48,6 +62,7 @@ type fileState struct {
 	cwd, model, remoteURL           string
 	lastPrompt, entrypoint          string
 	lastTS, remoteURLAt             time.Time
+	worktree                        *WorktreeState
 	sideTitle                       string // <uuid>/custom-title.json
 	sideMtime                       time.Time
 }
@@ -187,6 +202,8 @@ type lineHead struct {
 	URL         string `json:"url"`
 	IsSidechain bool   `json:"isSidechain"`
 	Entrypoint  string `json:"entrypoint"`
+
+	WorktreeSession json.RawMessage `json:"worktreeSession"`
 }
 
 type assistantModel struct {
@@ -213,6 +230,8 @@ func (st *fileState) apply(line []byte) {
 		st.aiTitle = keep(st.aiTitle, h.AITitle)
 	case "last-prompt":
 		st.lastPrompt = keep(st.lastPrompt, clip(h.LastPrompt, searchPromptRunes))
+	case "worktree-state":
+		st.worktree = parseWorktreeState(h.WorktreeSession)
 	case "user", "assistant", "system":
 		if h.IsSidechain {
 			return
@@ -270,7 +289,26 @@ func (st *fileState) transcript(id string) Transcript {
 		RemoteURLAt: st.remoteURLAt,
 		LastPrompt:  st.lastPrompt,
 		Entrypoint:  st.entrypoint,
+		Worktree:    st.worktree,
 	}
+}
+
+// parseWorktreeState reads a worktree-state line's worktreeSession: nil when
+// it is null (the session left the worktree) or not a usable object.
+func parseWorktreeState(raw json.RawMessage) *WorktreeState {
+	var ws WorktreeState
+	if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &ws) != nil {
+		return nil
+	}
+	ws.Path = strings.TrimSpace(ws.Path)
+	ws.OriginalCwd = strings.TrimSpace(ws.OriginalCwd)
+	ws.Name = clip(ws.Name, worktreeFieldRunes)
+	ws.Branch = clip(ws.Branch, worktreeFieldRunes)
+	ws.OriginalBranch = clip(ws.OriginalBranch, worktreeFieldRunes)
+	if ws.Path == "" {
+		return nil
+	}
+	return &ws
 }
 
 // isRemoteURL accepts only the official Remote Control session links, so a

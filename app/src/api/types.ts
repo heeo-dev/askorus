@@ -20,6 +20,16 @@ export type Session = {
   attachCommand?: string;
   badges?: string[]; // server | desktop | rc | …
   openModes: string[];
+  /** Set when the session works in a git worktree instead of its folder (#77, agent 0.6.7+). */
+  worktree?: Worktree;
+};
+
+/** A copy of a git repository a session works in (Claude Code's .claude/worktrees). */
+export type Worktree = {
+  name: string;
+  branch?: string;
+  originalFolder?: string;
+  originalBranch?: string;
 };
 
 export type SessionList = {
