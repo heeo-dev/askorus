@@ -296,6 +296,18 @@ func Save(dir string, c Config) error {
 
 // WriteFileAtomic writes to a temporary file next to path, then renames it.
 func WriteFileAtomic(path string, data []byte) error {
+	return writeFileAtomic(path, data, false)
+}
+
+// WriteFileDurable is WriteFileAtomic that also puts the new contents on
+// the disk before the rename, so a PC that loses power just after holds
+// the old file or the new one, never an empty one (#72: the agent
+// update's record).
+func WriteFileDurable(path string, data []byte) error {
+	return writeFileAtomic(path, data, true)
+}
+
+func writeFileAtomic(path string, data []byte, durable bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -310,6 +322,12 @@ func WriteFileAtomic(path string, data []byte) error {
 		return err
 	}
 	_ = f.Chmod(0o600) // best effort; Windows only honours the read-only bit
+	if durable {
+		if err := f.Sync(); err != nil {
+			f.Close()
+			return err
+		}
+	}
 	if err := f.Close(); err != nil {
 		return err
 	}

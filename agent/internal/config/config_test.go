@@ -257,3 +257,21 @@ func TestJudgeValidate(t *testing.T) {
 		t.Errorf("Load err = %v", err)
 	}
 }
+
+// WriteFileDurable replaces the file whole and leaves no temporary file
+// (#72: the update's records, put on the disk before the rename).
+func TestWriteFileDurable(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sub", "update.json")
+	for _, want := range []string{"first\n", "second, longer\n", "3\n"} {
+		if err := WriteFileDurable(path, []byte(want)); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(path); string(b) != want {
+			t.Fatalf("the file says %q, not %q", b, want)
+		}
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
+		t.Fatalf("files left: %v", entries)
+	}
+}

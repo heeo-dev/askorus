@@ -191,6 +191,10 @@ func updateFailed(err error) error {
 		return fail("the latest release has no signed update information; run the install line to update", "최신 릴리스에 서명된 업데이트 정보가 없습니다. 설치 한 줄로 업데이트하세요")
 	case errors.Is(err, update.ErrExpired):
 		return fail("the release information has expired (is the PC's clock right?): %v", "릴리스 정보가 만료됐습니다(PC 시계가 맞나요?): %v", err)
+	case errors.Is(err, update.ErrDiskFull):
+		return fail("%v; nothing was changed: free some space on the drive and try again", "디스크 공간이 모자라 새 에이전트를 받지 않았고, 아무것도 바꾸지 않았습니다. 공간을 비운 뒤 다시 해 보세요 (%v)", err)
+	case errors.Is(err, update.ErrCut):
+		return fail("%v; nothing was changed: try again", "새 에이전트를 받다가 끊겨 아무것도 바꾸지 않았습니다. 다시 해 보세요 (%v)", err)
 	case errors.Is(err, update.ErrBadSignature), errors.Is(err, update.ErrOldKey), errors.Is(err, update.ErrBadFiles), errors.Is(err, update.ErrWrongFile):
 		return fail("the release does not check out, so nothing was changed: %v", "릴리스가 확인되지 않아 아무것도 바꾸지 않았습니다: %v", err)
 	}
@@ -227,7 +231,7 @@ func updateNowCmd(dir string, cfg config.Config, out io.Writer) error {
 		// sees it gone and takes over.
 		_ = updateStop(cfg.Port)
 	}
-	p, ok := waitProgress(dir, f.Latest, started, updateWaitOld+updateWaitTakeover+2*(updateWaitNew+updateSettle)+15*time.Second)
+	p, ok := waitProgress(dir, f.Latest, started, updateLongest())
 	if !ok {
 		return fail("the update did not finish in time; see %s and run askorus-agent update status", "업데이트가 제때 끝나지 않았습니다. %s를 보고 askorus-agent update status를 실행하세요", filepath.Join(dir, "logs", "update.out"))
 	}
@@ -334,6 +338,12 @@ func updateLines(dir string, cfg config.Config) []checkLine {
 		}
 	}
 	return lines
+}
+
+// updateLongest is the longest an update-finish runs: the old agent that
+// does not stop, the takeover, and two agents that start and are watched.
+func updateLongest() time.Duration {
+	return updateWaitOld + updateWaitTakeover + 2*(updateWaitNew+updateSettle) + 15*time.Second
 }
 
 // waitProgress waits for the update to version to finish after since.

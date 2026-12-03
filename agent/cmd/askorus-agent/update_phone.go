@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"runtime"
 	"sync"
 	"time"
 
@@ -201,10 +202,33 @@ func (u *phoneUpdater) run(device string, cfg config.Config, exe string, f updat
 
 // settleProgress tidies the last update's record when an agent starts: an
 // update-finish that never wrote its end (the PC went off) is read from
-// which version is running now.
+// which version is running now. An update under way holds the update lock
+// (update-finish starts this agent and watches it); one the PC lost holds
+// it no more, and its record is settled however soon the PC is back (#72).
+// A lock whose pid runs again after a restart belongs to another program
+// once the update would have ended long ago.
+//
+// With no update under way, it also removes what one the PC lost left: the
+// lock, and a new program it was downloading (askorus-agent.new), which
+// would otherwise stay until the next update.
 func settleProgress(dir string) {
+	held := update.LockHolder(dir)
+	underWay := held > 0 && updatePID(held)
+	if !underWay {
+		// Taken for a moment (a lock left behind is taken over), so that no
+		// update starts while the files are removed.
+		if unlock, err := update.Lock(dir, os.Getpid(), updatePID); err == nil {
+			if exe, err := updateExe(); err == nil {
+				_ = os.Remove(update.Sibling(exe, runtime.GOOS, "new"))
+			}
+			unlock()
+		}
+	}
 	p, ok := update.ReadProgress(dir)
-	if !ok || (p.State != update.ProgressSwapped && p.State != update.ProgressFinishing) || updateNow().Sub(p.At) < updateWaitOld+updateWaitNew+updateSettle {
+	if !ok || (p.State != update.ProgressSwapped && p.State != update.ProgressFinishing) {
+		return
+	}
+	if underWay && updateNow().Sub(p.At) < updateLongest() {
 		return
 	}
 	switch version {

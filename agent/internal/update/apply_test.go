@@ -395,3 +395,65 @@ func TestProgress(t *testing.T) {
 		t.Fatalf("ReadProgress = %+v, %v", got, ok)
 	}
 }
+
+// On a drive without hard links (FAT) Swap and Restore take two renames,
+// as before #72.
+func TestSwapWithoutHardLinks(t *testing.T) {
+	saved := link
+	link = func(string, string) error { return errors.New("no hard links here") }
+	t.Cleanup(func() { link = saved })
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "askorus-agent.exe")
+	staged := Sibling(exe, "windows", "new")
+	os.WriteFile(exe, []byte("old"), 0o755)
+	os.WriteFile(staged, []byte("new"), 0o755)
+	prev, err := Swap(exe, staged, "windows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(exe); string(b) != "new" {
+		t.Fatalf("the program is %q", b)
+	}
+	if b, _ := os.ReadFile(prev); string(b) != "old" {
+		t.Fatalf("prev is %q", b)
+	}
+	if err := Restore(exe, prev, "windows"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(exe); string(b) != "old" {
+		t.Fatalf("after Restore the program is %q", b)
+	}
+	if b, _ := os.ReadFile(Sibling(exe, "windows", "failed")); string(b) != "new" {
+		t.Fatalf("failed is %q", b)
+	}
+}
+
+// With hard links prev is the old program and the new one is in place;
+// the new program keeps nothing of the old one's name.
+func TestSwapLeavesNoSecondNameBehind(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "askorus-agent.exe")
+	staged := Sibling(exe, "windows", "new")
+	os.WriteFile(exe, []byte("old"), 0o755)
+	os.WriteFile(staged, []byte("new"), 0o755)
+	prev, err := Swap(exe, staged, "windows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the staged program is still there")
+	}
+	// Writing to prev must not change the program at exe: two files, not one.
+	os.WriteFile(prev, []byte("changed"), 0o755)
+	if b, _ := os.ReadFile(exe); string(b) != "new" {
+		t.Fatalf("the program is %q", b)
+	}
+	// Restore with no program at exe (it was removed) still puts prev back.
+	os.Remove(exe)
+	if err := Restore(exe, prev, "windows"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(exe); string(b) != "changed" {
+		t.Fatalf("after Restore the program is %q", b)
+	}
+}

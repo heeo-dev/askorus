@@ -19,7 +19,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"time"
 )
 
@@ -140,18 +142,56 @@ func (s Source) Latest(ctx context.Context) (Signed, error) {
 // release information names.
 var ErrWrongFile = errors.New("the downloaded agent is not the one the release names")
 
+// ErrCut: the download ended before the whole program came, because the
+// line went, or nothing came for DownloadIdle (#72).
+var ErrCut = errors.New("the download of the new agent was cut off")
+
+// ErrDiskFull: the drive of the agent's folder has too little room for
+// the new program (#72).
+var ErrDiskFull = errors.New("not enough disk space for the new agent")
+
+var (
+	// DownloadIdle cuts off a download from which nothing comes for so
+	// long: a line that went quietly would otherwise hold the phone's
+	// questions for the whole ten minutes (#72).
+	DownloadIdle = time.Minute
+	// DiskMargin is the room the download leaves free beyond the new
+	// program, so the update does not fill the drive for the PC's other
+	// programs.
+	DiskMargin int64 = 50 << 20
+	// freeSpace is diskFree; tests replace it.
+	freeSpace = diskFree
+)
+
 // Download fetches release version's program p into a new file at dst
 // and checks its size and SHA-256 against the signed information. On any
-// failure dst is removed. The download gets 10 minutes.
+// failure dst is removed. The download gets 10 minutes, and is cut off
+// when nothing comes for DownloadIdle. It does not start when the drive
+// has less room than the program and DiskMargin.
 func (s Source) Download(ctx context.Context, version string, p Program, dst string) (err error) {
 	if !IsRelease(version) || !programName.MatchString(p.Name) {
 		return fmt.Errorf("%w: %s %s", ErrBadFiles, version, p.Name)
 	}
+	if free, ok := freeSpace(filepath.Dir(dst)); ok && free < p.Size+DiskMargin {
+		return fmt.Errorf("%w: %d MB free, %d MB needed", ErrDiskFull, free>>20, (p.Size+DiskMargin+(1<<20)-1)>>20)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
+	var stalled atomic.Bool
+	idle := time.AfterFunc(DownloadIdle, func() { stalled.Store(true); cancel() })
+	defer idle.Stop()
+	cut := func(n int64, why error) error {
+		if stalled.Load() {
+			return fmt.Errorf("%w: nothing came for %v (%d of %d bytes)", ErrCut, DownloadIdle, n, p.Size)
+		}
+		return fmt.Errorf("%w (%d of %d bytes): %v", ErrCut, n, p.Size, why)
+	}
 	// The context bounds it; 30 seconds would cut a slow line.
 	resp, err := s.open(ctx, s.client(0), s.Base+"/download/v"+version+"/"+p.Name)
 	if err != nil {
+		if ctx.Err() != nil {
+			return cut(0, err)
+		}
 		return err
 	}
 	defer resp.Body.Close()
@@ -160,23 +200,68 @@ func (s Source) Download(ctx context.Context, version string, p Program, dst str
 	}
 	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
 	if err != nil {
-		return err
+		return diskOr(err)
 	}
 	defer func() {
-		if cerr := f.Close(); err == nil {
-			err = cerr
+		if cerr := f.Close(); err == nil && cerr != nil {
+			err = diskOr(cerr)
 		}
 		if err != nil {
 			os.Remove(dst)
 		}
 	}()
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, p.Size+1))
+	file := &fileWriter{f: f}
+	body := &idleReader{r: io.LimitReader(resp.Body, p.Size+1), idle: idle}
+	n, err := io.Copy(io.MultiWriter(file, h), body)
+	if file.err != nil {
+		return diskOr(file.err)
+	}
 	if err != nil {
-		return err
+		return cut(n, err)
+	}
+	if n < p.Size {
+		return cut(n, io.ErrUnexpectedEOF)
 	}
 	if n != p.Size || hex.EncodeToString(h.Sum(nil)) != p.SHA256 {
 		return fmt.Errorf("%w (%d bytes)", ErrWrongFile, n)
 	}
-	return f.Sync()
+	return diskOr(f.Sync())
+}
+
+// diskOr says ErrDiskFull for an error of a full drive.
+func diskOr(err error) error {
+	if err != nil && isDiskFull(err) {
+		return fmt.Errorf("%w: %v", ErrDiskFull, err)
+	}
+	return err
+}
+
+// fileWriter keeps the error of writing to the file, to tell it from the
+// line's.
+type fileWriter struct {
+	f   *os.File
+	err error
+}
+
+func (w *fileWriter) Write(b []byte) (int, error) {
+	n, err := w.f.Write(b)
+	if err != nil {
+		w.err = err
+	}
+	return n, err
+}
+
+// idleReader puts off the idle cut-off whenever bytes come.
+type idleReader struct {
+	r    io.Reader
+	idle *time.Timer
+}
+
+func (r *idleReader) Read(b []byte) (int, error) {
+	n, err := r.r.Read(b)
+	if n > 0 {
+		r.idle.Reset(DownloadIdle)
+	}
+	return n, err
 }
