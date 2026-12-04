@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -44,7 +45,9 @@ type updatePC struct {
 	helperDies bool
 	killed     []int
 	hits       int // requests to the pretend GitHub
-	done       chan struct{}
+	// cut: the line goes halfway through the program (#72).
+	cut  bool
+	done chan struct{}
 }
 
 func newUpdatePC(t *testing.T) *updatePC {
@@ -73,6 +76,16 @@ func newUpdatePC(t *testing.T) *updatePC {
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/releases/download/v0.5.1/askorus-agent-") {
+			p.mu.Lock()
+			cut := p.cut
+			p.mu.Unlock()
+			if cut {
+				conn, buf, _ := w.(http.Hijacker).Hijack()
+				fmt.Fprintf(buf, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s", len(p.newProg), p.newProg[:len(p.newProg)/2])
+				buf.Flush()
+				conn.Close()
+				return
+			}
 			w.Write(p.newProg)
 			return
 		}

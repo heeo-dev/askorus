@@ -248,17 +248,33 @@ func Stage(ctx context.Context, src Source, f Found, goos, exe string) (string, 
 }
 
 // Swap puts the staged program at exe and keeps the old one as
-// askorus-agent.prev. A running program can be renamed on Windows too, so
-// the old agent may still be running. When the second step fails the
-// first is undone.
+// askorus-agent.prev. The old agent may still be running.
+//
+// A program stays at exe the whole time (#72): the old one gets its
+// second name prev first (a hard link), and then one rename puts the new
+// one over it, so a PC that loses power in between starts the old agent
+// or the new one, never none. A running program can be replaced so on
+// Windows too. Where a hard link or that rename is refused (a FAT drive,
+// say), it falls back to two renames, the old one away and the new one
+// in; when the second fails the first is undone.
 func Swap(exe, staged, goos string) (prev string, err error) {
 	prev = Sibling(exe, goos, "prev")
 	if err := os.Remove(prev); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("the previous agent kept from before cannot be removed: %w", err)
 	}
+	if link(exe, prev) == nil {
+		swapStep("swap: prev linked")
+		if rename(staged, exe) == nil {
+			return prev, nil
+		}
+		if err := os.Remove(prev); err != nil {
+			return "", fmt.Errorf("the new agent could not be put in place, and the old one's second name cannot be removed: %w", err)
+		}
+	}
 	if err := rename(exe, prev); err != nil {
 		return "", err
 	}
+	swapStep("swap: old moved away")
 	if err := rename(staged, exe); err != nil {
 		if rerr := rename(prev, exe); rerr != nil {
 			return "", fmt.Errorf("%v; and putting the old agent back failed: %v", err, rerr)
@@ -269,15 +285,34 @@ func Swap(exe, staged, goos string) (prev string, err error) {
 }
 
 // Restore puts prev back at exe and keeps the program that failed as
-// askorus-agent.failed, for a look later.
+// askorus-agent.failed, for a look later. As in Swap, a program stays at
+// exe the whole time where the drive allows it.
 func Restore(exe, prev, goos string) error {
 	failed := Sibling(exe, goos, "failed")
 	_ = os.Remove(failed)
+	if err := link(exe, failed); err == nil {
+		swapStep("restore: failed linked")
+		if rename(prev, exe) == nil {
+			return nil
+		}
+		_ = os.Remove(failed)
+	} else if errors.Is(err, os.ErrNotExist) {
+		return rename(prev, exe)
+	}
 	if err := rename(exe, failed); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	swapStep("restore: failed moved away")
 	return rename(prev, exe)
 }
+
+// link gives a file a second name; tests replace it to take the way
+// without hard links.
+var link = os.Link
+
+// swapStep is called between the steps of Swap and Restore; a test stops
+// the program there, as a PC that loses power would (#72).
+var swapStep = func(string) {}
 
 // renameWait is how long a rename is tried again: a virus scanner may hold
 // a program it has just seen for a moment.
@@ -311,6 +346,14 @@ const lockFile = "update.lock"
 // other's new one (R-145, 2ho's release review).
 func Lock(dir string, pid int, alive func(int) bool) (func(), error) {
 	path := filepath.Join(dir, lockFile)
+	// After a power cut the pid in a lock left behind may belong to another
+	// program: a lock older than LockStale counts as left behind (#72).
+	alive = func(running func(int) bool) func(int) bool {
+		return func(pid int) bool {
+			info, err := os.Stat(path)
+			return running(pid) && (err != nil || time.Since(info.ModTime()) < LockStale)
+		}
+	}(alive)
 	tmp := fmt.Sprintf("%s.%d.tmp", path, pid)
 	if err := os.WriteFile(tmp, []byte(strconv.Itoa(pid)+"\n"), 0o600); err != nil {
 		return nil, err
@@ -332,6 +375,17 @@ func Lock(dir string, pid int, alive func(int) bool) (func(), error) {
 		}
 	}
 	return nil, ErrBusy
+}
+
+// LockStale is how old the update lock may be before it counts as left
+// behind whatever its pid: no update holds it nearly so long (the
+// download gets ten minutes, the takeover a few, and handing the lock to
+// the new program writes it anew).
+var LockStale = time.Hour
+
+// LockHolder is the pid in the update lock in dir; 0 when there is none.
+func LockHolder(dir string) int {
+	return lockHolder(filepath.Join(dir, lockFile))
 }
 
 // takeWait is how old a takeover lock must be to count as left behind.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -236,12 +237,50 @@ func TestSettleProgress(t *testing.T) {
 			t.Errorf("running %s: %+v", c.running, pr)
 		}
 	}
-	// One that is under way now is left alone.
-	update.WriteProgress(e.dir, update.Progress{From: "0.5.0", To: "0.5.1", State: update.ProgressSwapped, At: time.Now()})
+	// One that is under way now is left alone: update-finish (pid 500)
+	// holds the lock and has started this agent.
+	e.mu.Lock()
+	e.alive[500] = true
+	e.mu.Unlock()
+	lock := filepath.Join(e.dir, "update.lock")
+	staged := update.Sibling(e.exe, runtime.GOOS, "new")
+	os.WriteFile(lock, []byte("500"), 0o600)
+	os.WriteFile(staged, []byte("agent 0.5"), 0o755)
+	update.WriteProgress(e.dir, update.Progress{From: "0.5.0", To: "0.5.1", State: update.ProgressFinishing, At: time.Now()})
 	version = "0.5.1"
 	settleProgress(e.dir)
-	if pr, _ := update.ReadProgress(e.dir); pr.State != update.ProgressSwapped {
+	if pr, _ := update.ReadProgress(e.dir); pr.State != update.ProgressFinishing {
 		t.Errorf("under way: %+v", pr)
+	}
+	if _, err := os.Stat(staged); err != nil {
+		t.Error("the program an update under way downloads was removed")
+	}
+	// The PC lost power and was back within a minute (#72): update-finish
+	// is gone, and the record is settled at once. What it left goes: the
+	// lock, and a program cut off while it came.
+	e.mu.Lock()
+	e.alive[500] = false
+	e.mu.Unlock()
+	settleProgress(e.dir)
+	if pr, _ := update.ReadProgress(e.dir); pr.State != update.ProgressDone {
+		t.Errorf("soon after a power cut: %+v", pr)
+	}
+	for _, f := range []string{lock, staged} {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s was left after a power cut", filepath.Base(f))
+		}
+	}
+	// After the restart pid 500 is another program's: once the update would
+	// have ended long ago, the record is settled all the same.
+	e.mu.Lock()
+	e.alive[500] = true
+	e.mu.Unlock()
+	os.WriteFile(lock, []byte("500"), 0o600)
+	version = "0.5.0"
+	update.WriteProgress(e.dir, update.Progress{From: "0.5.0", To: "0.5.1", State: update.ProgressSwapped, At: time.Now().Add(-updateLongest() - time.Second)})
+	settleProgress(e.dir)
+	if pr, _ := update.ReadProgress(e.dir); pr.State != update.ProgressRolledBack {
+		t.Errorf("a pid used again: %+v", pr)
 	}
 }
 
