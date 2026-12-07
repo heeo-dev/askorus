@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"syscall"
@@ -94,4 +95,57 @@ func trayWindow() int {
 		return 1
 	}
 	return 0
+}
+
+// showSetupEvent names the event that asks the running agent of port for
+// its setup window. Local\ keeps it inside this Windows session.
+func showSetupEvent(port int) string { return fmt.Sprintf(`Local\AskorusShowHelper-%d`, port) }
+
+// watchShowSetup calls show each time the event is set, until ctx ends.
+// It uses kernel32 only (serve never loads user32).
+func watchShowSetup(ctx context.Context, port int, show func()) error {
+	name, err := windows.UTF16PtrFromString(showSetupEvent(port))
+	if err != nil {
+		return err
+	}
+	ev, err := windows.CreateEvent(nil, 0, 0, name)
+	if ev == 0 {
+		return err
+	}
+	stop, err := windows.CreateEvent(nil, 1, 0, nil)
+	if stop == 0 {
+		windows.CloseHandle(ev)
+		return err
+	}
+	go func() {
+		<-ctx.Done()
+		windows.SetEvent(stop)
+	}()
+	go func() {
+		defer windows.CloseHandle(ev)
+		defer windows.CloseHandle(stop)
+		for {
+			r, err := windows.WaitForMultipleObjects([]windows.Handle{ev, stop}, false, windows.INFINITE)
+			if err != nil || r != windows.WAIT_OBJECT_0 {
+				return
+			}
+			show()
+		}
+	}()
+	return nil
+}
+
+// signalShowSetup asks the running agent of port for its setup window.
+func signalShowSetup(port int) error {
+	name, err := windows.UTF16PtrFromString(showSetupEvent(port))
+	if err != nil {
+		return err
+	}
+	const eventModifyState = 0x0002
+	ev, err := windows.OpenEvent(eventModifyState, false, name)
+	if err != nil {
+		return errNoShowSetup
+	}
+	defer windows.CloseHandle(ev)
+	return windows.SetEvent(ev)
 }

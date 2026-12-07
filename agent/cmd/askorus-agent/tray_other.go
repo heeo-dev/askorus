@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"syscall"
@@ -33,3 +34,7 @@ func trayAutostart(bool) error { return errors.New("the taskbar icon is for Wind
 func trayAutostartOn() bool { return false }
 
 func trayWindow() int { return trayExitNoScreen }
+
+func watchShowSetup(context.Context, int, func()) error { return nil }
+
+func signalShowSetup(int) error { return errNoShowSetup }

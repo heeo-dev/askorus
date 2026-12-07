@@ -38,6 +38,7 @@ func trayMayRun() bool {
 // trayDeps is what serve has that the icon shows or uses.
 type trayDeps struct {
 	dir      string
+	port     int // names the agent's show-setup event
 	logger   *slog.Logger
 	watch    *nodeWatch
 	store    *devices.Store
@@ -65,6 +66,11 @@ func startTray(ctx context.Context, d *trayDeps) *trayHost {
 	h.snapshot = d.snapshot
 	h.act = d.actions().act
 	go d.watchAIs(ctx)
+	// Another program (askorus-agent tray show; the exe opened again, PR-5)
+	// asks for the setup window through a named event of this session.
+	if err := watchShowSetup(ctx, d.port, func() { h.tell(tray.ToIcon{Type: tray.TypeShowSetup}) }); err != nil {
+		d.logger.Warn("tray: no show-setup event", "err", err.Error())
+	}
 	go h.run(ctx)
 	return h
 }
@@ -127,7 +133,8 @@ func trayAI(info core.AdapterInfo) tray.AI {
 // snapshot is what the icon shows now. It asks no one outside the PC: the
 // newest version is the one the agent already knows (decision A).
 func (d *trayDeps) snapshot() tray.Snapshot {
-	s := tray.Snapshot{Lang: uiLang(), Logs: filepath.Join(d.dir, "logs"), Now: time.Now()}
+	// Setup: the icon has the setup window (PR-4).
+	s := tray.Snapshot{Lang: uiLang(), Logs: filepath.Join(d.dir, "logs"), Now: time.Now(), Setup: true}
 	if d.watch != nil {
 		st := d.watch.status()
 		s.Tailnet = tray.Tailnet{SignedIn: st.State == tsnode.StateRunning && st.Name != "", Account: st.Owner, KeyExpiry: st.KeyExpiry}

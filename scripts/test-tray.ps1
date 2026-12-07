@@ -6,7 +6,9 @@
 # the agent lives on when the icon dies and starts it again, that an icon
 # that keeps dying is left off while the agent runs, that an update from the
 # icon goes from an old version to a new one and back when the new one dies,
-# and that shutdown and the icon's Quit end both.
+# that the setup window opens by itself before setup is done and on
+# `tray show`, that a device is disconnected from it (PR-4), and that
+# shutdown and the icon's Quit end both.
 # Nothing of the real install is touched: the agent folder
 # (ASKORUS_AGENT_DIR, with a port number of its own), the ask folder and the
 # install place (LOCALAPPDATA, only for the test agent) are temp folders.
@@ -56,6 +58,9 @@ $uexe = Join-Path $lad 'Programs\Askorus\askorus-agent.exe'
 New-Item -ItemType Directory -Path $agentDir, (Join-Path $T 'ask'), $up, (Split-Path -Parent $uexe) | Out-Null
 $cfg = @{ port = $port; folders = @(); ask = @{ folder = (Join-Path $T 'ask') } } | ConvertTo-Json
 [IO.File]::WriteAllText((Join-Path $agentDir 'agent.json'), $cfg, (New-Object Text.UTF8Encoding $false))
+# One paired phone, made up: its token is nothing a phone could hold.
+$dev = '[{"id":"ab12","name":"Test phone","tokenHash":"x","createdAt":"2026-12-08T00:00:00Z"}]'
+[IO.File]::WriteAllText((Join-Path $agentDir 'devices.json'), $dev, (New-Object Text.UTF8Encoding $false))
 $runBefore = RunKey
 
 function Running() {
@@ -81,6 +86,16 @@ function TrayState() {
     $p = Join-Path $trayDir 'state.json'
     if (-not (Test-Path $p)) { return $null }
     try { return ([IO.File]::ReadAllText($p) | ConvertFrom-Json) } catch { return $null }
+}
+function SetupView() {
+    $p = Join-Path $trayDir 'setup.json'
+    if (-not (Test-Path $p)) { return $null }
+    try { return ([IO.File]::ReadAllText($p) | ConvertFrom-Json) } catch { return $null }
+}
+function Shown() {
+    $p = Join-Path $trayDir 'shown.txt'
+    if (-not (Test-Path $p)) { return 0 }
+    return @(Get-Content $p | Where-Object { $_ -eq 'show-setup' }).Count
 }
 function Notes() {
     $p = Join-Path $trayDir 'notes.txt'
@@ -166,10 +181,30 @@ try {
     # (Not yet able to update itself: the test's release key comes with the first test release.)
     Check 'the state is the agent''s: version 9.0.1, updates on' ($s -and $s.state.update.current -eq '9.0.1' -and $s.state.update.on) ($s | ConvertTo-Json -Depth 6)
     Check 'the icon has a menu and a tooltip' ($s -and @($s.menu).Count -ge 5 -and $s.tooltip) ($s | ConvertTo-Json -Depth 6)
-    Check 'no setup item before the setup window (PR-4)' ($s -and -not $s.state.setup) $null
+    Check 'the menu has the setup window (PR-4)' ($s -and $s.state.setup -and ((@($s.menu) -contains 'Open setup') -or (@($s.menu) -contains ([string][char]0xC124 + [char]0xC815 + ' ' + [char]0xB3C4 + [char]0xC6B0 + [char]0xBBF8 + ' ' + [char]0xC5F4 + [char]0xAE30)))) ($s | ConvertTo-Json -Depth 6)
     $agentPid = AgentPID
     $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$agentPid" | Where-Object { $_.CommandLine -like '*tray-ui*' })
     Check 'the icon is the agent''s child, run as tray-ui' ($kids.Count -eq 1 -and $kids[0].ProcessId -eq (TrayPID)) ($kids | ForEach-Object { $_.CommandLine })
+
+    Write-Output '== the setup window (PR-4)'
+    Check 'setup is not done (no Tailscale here): the window opens by itself, once' (WaitFor { (Shown) -eq 1 } 10) (AgentLog)
+    $v = SetupView
+    $steps = @($v.steps)
+    $phone = @($steps | Where-Object { $_.id -eq 'phone' })
+    Check 'it has the four steps' ($v -and ((($steps | ForEach-Object { $_.id }) -join ',') -eq 'agent,tailscale,ai,phone')) ($v | ConvertTo-Json -Depth 8)
+    Check 'the phone step has no button: pairing is from the app only (decision I)' ($phone.Count -eq 1 -and -not $phone[0].button -and $phone[0].mark -eq 'ok') ($phone | ConvertTo-Json -Depth 6)
+    $d = @($v.devices)
+    Check 'the paired phone is listed with a Disconnect button that asks first' ($d.Count -eq 1 -and $d[0].name -eq 'Test phone' -and $d[0].button.Request.do -eq 'revoke' -and $d[0].button.Request.arg -eq 'ab12' -and $d[0].button.Confirm) ($v | ConvertTo-Json -Depth 8)
+    $out = & $uexe tray show 2>&1 | ForEach-Object { "$_" }
+    Check 'tray show asks the running agent' ($LASTEXITCODE -eq 0) $out
+    Check 'and the icon is told to open the window' (WaitFor { (Shown) -eq 2 } 10) (AgentLog)
+    Send '{"do":"revoke","arg":"ab12"}'
+    Check 'Disconnect in the window disconnects the phone' (WaitFor { $s = TrayState; $s -and -not $s.state.devices } 10) (AgentLog)
+    Check 'the phone step then waits for a phone' (WaitFor { $v = SetupView; $v -and @(@($v.steps) | Where-Object { $_.id -eq 'phone' -and $_.mark -eq 'wait' }).Count -eq 1 } 10) ((SetupView) | ConvertTo-Json -Depth 8)
+    $out = & $uexe devices 2>&1 | ForEach-Object { "$_" }
+    Check 'and it is gone from the device file' (-not (($out -join "`n") -match 'ab12')) $out
+    Send '{"do":"revoke","arg":"ab12"}'
+    Check 'a second Disconnect of it is refused and the agent goes on' ((WaitFor { ((AgentLog 40) -join "`n") -match 'request not done.*revoke' } 10) -and (Running)) (AgentLog)
 
     Write-Output '== a request the agent does not carry out'
     Send '{"do":"ai-login","arg":"claude"}', '{"do":"open-anything","arg":"x"}'

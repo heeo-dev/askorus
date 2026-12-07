@@ -72,6 +72,8 @@ type Icon struct {
 	snap           tray.Snapshot
 	haveSnap       bool
 	items          map[uintptr]tray.Item
+	helper         *helper // the open setup window, if any
+	wantHelper     bool    // open it when the first state comes
 
 	mu    sync.Mutex
 	inbox []tray.ToIcon
@@ -126,7 +128,12 @@ func Run(in io.Reader, out io.Writer, logf func(format string, args ...any)) err
 			return
 		}
 		ready <- nil
-		messageLoop()
+		messageLoop(func() uintptr {
+			if ic.helper != nil {
+				return ic.helper.hwnd
+			}
+			return 0
+		})
 		ic.icons.destroy()
 	}()
 	if err := <-ready; err != nil {
@@ -181,6 +188,13 @@ func (ic *Icon) open() error {
 		0, 0, 0, 0, 0, 0, instance(), 0)
 	if ic.hwnd == 0 {
 		return errors.New("CreateWindowEx failed")
+	}
+	// The setup window's class (helper_window.go).
+	hcls := wndClassEx{Proc: windows.NewCallback(ic.helperProc), Instance: instance(), Name: utf16p(helperClass),
+		Brush: colorWindow + 1, Cursor: user("LoadCursorW", 0, 32512), Icon: user("LoadIconW", instance(), 1)}
+	hcls.Size = uint32(unsafe.Sizeof(hcls))
+	if user("RegisterClassExW", uintptr(unsafe.Pointer(&hcls))) == 0 {
+		return errors.New("RegisterClassEx failed for the setup window")
 	}
 	tc := utf16p("TaskbarCreated")
 	ic.taskbarCreated = user("RegisterWindowMessageW", uintptr(unsafe.Pointer(tc)))
@@ -294,6 +308,9 @@ func (ic *Icon) proc(h, m, w, l uintptr) uintptr {
 		}
 		return 0
 	case m == msgStop:
+		if ic.helper != nil {
+			user("DestroyWindow", ic.helper.hwnd)
+		}
 		ic.remove()
 		user("DestroyWindow", h)
 		return 0
@@ -314,6 +331,13 @@ func (ic *Icon) take(m tray.ToIcon) {
 		} else {
 			ic.add()
 		}
+		if ic.helper != nil {
+			ic.helper.refresh()
+		}
+		if ic.wantHelper {
+			ic.wantHelper = false
+			ic.showHelper()
+		}
 	case tray.TypeNotify:
 		ic.balloon(*m.Notice)
 	case tray.TypeOpenURL:
@@ -321,7 +345,7 @@ func (ic *Icon) take(m tray.ToIcon) {
 			shellOpen(ic.hwnd, m.URL)
 		}
 	case tray.TypeShowSetup:
-		// The setup window comes with PR-4.
+		ic.showHelper()
 	}
 }
 
@@ -384,7 +408,11 @@ func buildMenu(items []tray.Item, ids map[uintptr]tray.Item, next *uintptr) uint
 
 // choose does what an item says: asks first where it should, then sends
 // the request or does the item's local thing.
-func (ic *Icon) choose(it tray.Item) {
+func (ic *Icon) choose(it tray.Item) { ic.chooseFrom(ic.hwnd, it) }
+
+// chooseFrom is choose with its questions owned by the window owner (the
+// setup window when a button of it was pressed).
+func (ic *Icon) chooseFrom(owner uintptr, it tray.Item) {
 	if !it.Enabled {
 		return
 	}
@@ -397,17 +425,18 @@ func (ic *Icon) choose(it tray.Item) {
 		}
 		return
 	case tray.LocalAbout:
-		messageBox(ic.hwnd, tray.About(ic.snap), "Askorus", mbOK|mbIconInfo|mbSetForegnd)
+		messageBox(owner, tray.About(ic.snap), "Askorus", mbOK|mbIconInfo|mbSetForegnd)
 		return
 	case tray.LocalOpenSetup:
-		return // PR-4
+		ic.showHelper()
+		return
 	}
 	if it.Request == nil {
 		return
 	}
 	if it.Confirm {
 		q := tray.Confirm(ic.snap, *it.Request)
-		if messageBox(ic.hwnd, q, "Askorus", mbYesNo|mbIconQuestion|mbDefButton2|mbSetForegnd) != idYes {
+		if messageBox(owner, q, "Askorus", mbYesNo|mbIconQuestion|mbDefButton2|mbSetForegnd) != idYes {
 			return
 		}
 	}

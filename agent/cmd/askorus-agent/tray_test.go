@@ -95,7 +95,8 @@ func newHostRig(t *testing.T, noScreen bool, setup ...func(*trayHost)) *hostRig 
 	fastTray(t)
 	r := &hostRig{spawned: make(chan *fakeChild, 16), acts: make(chan tray.Request, 8)}
 	r.wanted.Store(true)
-	r.snap.Store(tray.Snapshot{Lang: tray.LangEn, Update: tray.Update{Current: "1.0.0"}})
+	// Set up already, so the icon is not told to open its setup window.
+	r.snap.Store(tray.Snapshot{Lang: tray.LangEn, SetupDone: true, Update: tray.Update{Current: "1.0.0"}})
 	r.h = newTrayHost(t.TempDir(), quietLogger())
 	r.h.wanted = r.wanted.Load
 	r.h.spawn = func() (trayChild, error) {
@@ -222,6 +223,105 @@ func TestTrayHostStateAndRequests(t *testing.T) {
 	r.h.wait()
 	if !c.stopped.Load() {
 		t.Fatal("the icon was not stopped when the agent ended")
+	}
+}
+
+// shown counts the show-setup lines the child is sent within d.
+func (c *fakeChild) shown(d time.Duration) int {
+	n := 0
+	deadline := time.After(d)
+	for {
+		select {
+		case b := <-c.sent:
+			if m, err := tray.DecodeToIcon(b); err == nil && m.Type == tray.TypeShowSetup {
+				n++
+			}
+		case <-deadline:
+			return n
+		}
+	}
+}
+
+// PR-4: before setup is done, the first icon of a run opens the setup
+// window once; an icon started again does not open it again.
+func TestTrayHostOpensSetupOnce(t *testing.T) {
+	r := newHostRig(t, false, func(h *trayHost) {
+		h.snapshot = func() tray.Snapshot { return tray.Snapshot{Lang: tray.LangEn} }
+	})
+	c := r.next(t)
+	c.state(t)
+	if n := c.shown(200 * time.Millisecond); n != 1 {
+		t.Fatalf("show-setup sent %d times to the first icon, want 1", n)
+	}
+	c.die()
+	c2 := r.next(t)
+	c2.state(t)
+	if n := c2.shown(200 * time.Millisecond); n != 0 {
+		t.Fatalf("show-setup sent %d times to a restarted icon", n)
+	}
+	// Set up: the first icon is not told to open it.
+	done := newHostRig(t, false)
+	c3 := done.next(t)
+	c3.state(t)
+	if n := c3.shown(200 * time.Millisecond); n != 0 {
+		t.Fatalf("show-setup sent %d times when setup is done", n)
+	}
+}
+
+// PR-4: `askorus-agent tray show` sets the event the running agent waits
+// on, and the agent opens the setup window (plan part 29).
+func TestTrayShowEvent(t *testing.T) {
+	dir := t.TempDir()
+	// A port of its own, never the agent's that may run on this PC.
+	cfg := config.Default()
+	cfg.Port = 40000 + os.Getpid()%20000
+	if err := config.Save(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	show := func() error { return trayCmd(dir, []string{"show"}, io.Discard) }
+	if !traySupported() {
+		if err := show(); err == nil {
+			t.Fatal("tray show was taken where there is no icon")
+		}
+		return
+	}
+	// No agent: it says so.
+	if err := show(); err == nil || !errors.Is(signalShowSetup(cfg.Port), errNoShowSetup) {
+		t.Fatalf("tray show with no agent: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	got := make(chan struct{}, 4)
+	if err := watchShowSetup(ctx, cfg.Port, func() { got <- struct{}{} }); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := show(); err != nil {
+			t.Fatalf("tray show %d: %v", i, err)
+		}
+		select {
+		case <-got:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("show %d did not reach the agent", i)
+		}
+	}
+	// The icon is off: tray show says to turn it on first.
+	off := cfg
+	f := false
+	off.Tray = &f
+	if err := config.Save(dir, off); err != nil {
+		t.Fatal(err)
+	}
+	if err := show(); err == nil {
+		t.Fatal("tray show was taken with the icon off")
+	}
+	// The agent ends: the event goes with it.
+	cancel()
+	deadline := time.Now().Add(3 * time.Second)
+	for signalShowSetup(cfg.Port) == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the event stays after the agent ended")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -489,9 +589,15 @@ func TestTrayHeadless(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}
-	write(tray.ToIcon{Type: tray.TypeState, State: &tray.Snapshot{Lang: tray.LangEn, Update: tray.Update{Current: "1.2.3"}}})
+	write(tray.ToIcon{Type: tray.TypeState, State: &tray.Snapshot{Lang: tray.LangEn, Setup: true, Update: tray.Update{Current: "1.2.3"},
+		Devices: []tray.Device{{ID: "ab12", Name: "Test phone"}}}})
 	waitFile("state.json", `"current": "1.2.3"`)
 	waitFile("state.json", `"Quit…"`)
+	// The setup window as that state makes it (PR-4).
+	waitFile("setup.json", `"name": "Test phone"`)
+	waitFile("setup.json", `"arg": "ab12"`)
+	write(tray.ToIcon{Type: tray.TypeShowSetup})
+	waitFile("shown.txt", "show-setup")
 	write(tray.ToIcon{Type: tray.TypeNotify, Notice: &tray.Notice{Title: "t", Text: "hello"}})
 	waitFile("notes.txt", "hello")
 	write(tray.ToIcon{Type: tray.TypeOpenURL, URL: "https://login.tailscale.com/a/x"})
