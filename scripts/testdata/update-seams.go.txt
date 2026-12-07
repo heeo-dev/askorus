@@ -177,7 +177,7 @@ func pressButton(dir, files string) {
 			fmt.Fprintln(os.Stderr, "test update:", err)
 			continue
 		}
-		u := newPhoneUpdater(dir, store, func() {
+		u := newPhoneUpdater(dir, store, nil, func() {
 			if _, err := os.Stat(filepath.Join(files, "hang")); err == nil {
 				return // asked to stop, and it does not
 			}
