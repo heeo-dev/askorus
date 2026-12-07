@@ -64,6 +64,10 @@ type Config struct {
 	// phone asks, and update itself (#35, Phase 1 plan part 27). On unless
 	// set to false (askorus-agent update off).
 	Updates *bool `json:"updates,omitempty"`
+	// Tray shows the agent's icon in the Windows taskbar while it runs on
+	// the screen's session (#59, Phase 1 plan part 29). On unless set to
+	// false (askorus-agent tray off).
+	Tray *bool `json:"tray,omitempty"`
 }
 
 // AskConfig is the ask settings. Everything has a default.
@@ -190,6 +194,9 @@ func (c Config) HistoryFoldersOn() bool { return c.HistoryFolders == nil || *c.H
 
 // UpdatesOn reports whether the agent may look for and take updates (#35).
 func (c Config) UpdatesOn() bool { return c.Updates == nil || *c.Updates }
+
+// TrayOn reports whether the agent shows its taskbar icon (#59).
+func (c Config) TrayOn() bool { return c.Tray == nil || *c.Tray }
 
 // AddFolder allows path for new sessions and returns the saved entry. A
 // folder that is already allowed is returned as it is.

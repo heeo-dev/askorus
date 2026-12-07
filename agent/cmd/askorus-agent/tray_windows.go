@@ -1,0 +1,97 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"syscall"
+	"unsafe"
+
+	"github.com/heeo-dev/askorus/agent/internal/adapter/claude"
+	"github.com/heeo-dev/askorus/agent/internal/tray"
+	"github.com/heeo-dev/askorus/agent/internal/tray/win"
+	"golang.org/x/sys/windows"
+)
+
+func traySupported() bool { return true }
+
+// trayPossible is serve's part of "a session with a screen": not session 0,
+// where services run. Whether the session has the interactive window
+// station is asked by the icon itself (trayScreen), because that is a
+// user32 question and serve never loads user32 (part 29: a console process
+// that does gets no log-off events).
+func trayPossible() bool {
+	var sid uint32
+	if err := windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &sid); err != nil {
+		return false
+	}
+	return sid != 0
+}
+
+// trayProcAttr starts the icon without a console window. Not HideWindow:
+// it would make the child's first ShowWindow do nothing (R-200).
+func trayProcAttr() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{CreationFlags: createNoWindow}
+}
+
+var procUILanguage = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetUserDefaultUILanguage")
+
+// uiLang is the language Windows shows (decision P).
+func uiLang() string {
+	const langKorean = 0x12 // the primary language of a LANGID
+	r, _, _ := procUILanguage.Call()
+	if uint16(r)&0x3ff == langKorean {
+		return tray.LangKo
+	}
+	return tray.LangEn
+}
+
+// trayAutostart is the menu's Start at sign-in.
+func trayAutostart(on bool) error {
+	if err := trayAutostartBlocked(); err != nil {
+		return err
+	}
+	if !on {
+		return autostartRemove()
+	}
+	if claude.SelfElevated() {
+		return errElevated()
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return autostartSet(exe)
+}
+
+func trayAutostartOn() bool { return autostartGet() != "" }
+
+// trayScreen reports whether this process can show an icon: it runs on the
+// interactive window station (WinSta0) of a session that is not 0.
+func trayScreen() bool {
+	if !trayPossible() {
+		return false
+	}
+	user32 := windows.NewLazySystemDLL("user32.dll")
+	ws, _, _ := user32.NewProc("GetProcessWindowStation").Call()
+	if ws == 0 {
+		return false
+	}
+	var name [64]uint16
+	var need uint32
+	const uoiName = 2
+	ok, _, _ := user32.NewProc("GetUserObjectInformationW").Call(ws, uoiName, uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)*2), uintptr(unsafe.Pointer(&need)))
+	return ok != 0 && windows.UTF16ToString(name[:]) == "WinSta0"
+}
+
+// trayWindow is the icon process with its window (not headless).
+func trayWindow() int {
+	if !trayScreen() {
+		return trayExitNoScreen
+	}
+	logf := func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) }
+	if err := win.Run(os.Stdin, os.Stdout, logf); err != nil {
+		logf("%v", err)
+		return 1
+	}
+	return 0
+}

@@ -13,15 +13,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 // ToIcon is a line from the agent to the icon.
 type ToIcon struct {
-	Type   string    `json:"type"` // TypeState, TypeNotify or TypeShowSetup
+	Type   string    `json:"type"` // one of the Type values
 	State  *Snapshot `json:"state,omitempty"`
 	Notice *Notice   `json:"notice,omitempty"`
+	URL    string    `json:"url,omitempty"`
 }
 
 // The types of ToIcon.
@@ -29,7 +32,17 @@ const (
 	TypeState     = "state"      // what to show now (State)
 	TypeNotify    = "notify"     // one balloon (Notice), decision O
 	TypeShowSetup = "show-setup" // open the setup window (an exe opened again, part 29)
+	TypeOpenURL   = "open-url"   // open URL in the browser: a Tailscale sign-in link only
 )
+
+// LoginURLOK reports whether u is a link the icon opens: a Tailscale
+// sign-in link (https://login.tailscale.com/...). The agent sends nothing
+// else to the browser, so the icon refuses anything else.
+func LoginURLOK(u string) bool {
+	p, err := url.Parse(u)
+	return err == nil && p.Scheme == "https" && p.Host == "login.tailscale.com" && p.User == nil &&
+		len(u) <= 2048 && !strings.ContainsAny(u, "\"\\ \t\r\n")
+}
 
 // Notice is a balloon from the icon.
 type Notice struct {
@@ -140,16 +153,20 @@ func DecodeRequest(b []byte) (Request, error) {
 func (m ToIcon) Check() error {
 	switch m.Type {
 	case TypeState:
-		if m.State == nil || m.Notice != nil {
+		if m.State == nil || m.Notice != nil || m.URL != "" {
 			return errors.New("a state message holds a snapshot only")
 		}
 	case TypeNotify:
-		if m.Notice == nil || m.State != nil {
+		if m.Notice == nil || m.State != nil || m.URL != "" {
 			return errors.New("a notify message holds a notice only")
 		}
 	case TypeShowSetup:
-		if m.State != nil || m.Notice != nil {
+		if m.State != nil || m.Notice != nil || m.URL != "" {
 			return errors.New("show-setup holds nothing")
+		}
+	case TypeOpenURL:
+		if m.State != nil || m.Notice != nil || !LoginURLOK(m.URL) {
+			return errors.New("open-url holds a Tailscale sign-in link only")
 		}
 	default:
 		return fmt.Errorf("unknown message type %q", m.Type)

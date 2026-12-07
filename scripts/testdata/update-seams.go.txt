@@ -1,15 +1,18 @@
-//go:build linux || darwin
+//go:build linux || darwin || windows
 
 package main
 
-// Only for scripts/test-unix.sh, which lays this file over cmd/askorus-agent
-// with `go build -overlay`. It is never part of the agent: release.ps1
-// builds without an overlay and nothing imports scripts/testdata.
+// Only for scripts/test-unix.sh and scripts/test-tray.ps1, which lay this
+// file over cmd/askorus-agent with `go build -overlay`. It is never part of
+// the agent: release.ps1 builds without an overlay and nothing imports
+// scripts/testdata.
 //
 // It gives an update's test what the Go tests fake in one process: a
 // release signed by a throwaway key and read from a folder, and the phone's
 // button as a file. The update's own steps are the agent's, so systemd and
-// launchd see what they see in a real update (R-177, R-178).
+// launchd see what they see in a real update (R-177, R-178), and so does
+// the taskbar icon's update on Windows (#59). On Windows the install place
+// comes from LOCALAPPDATA, which the test sets to a temp folder.
 //
 // Files in <agent folder>/test-update:
 //   root.pub, release files   the release (made by `test-release`)

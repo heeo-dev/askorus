@@ -20,6 +20,7 @@ func ready(lang string) Snapshot {
 		Update:    Update{On: true, Can: true, Current: "0.7.0"},
 		Autostart: true,
 		SetupDone: true,
+		Logs:      "logs",
 		Now:       now,
 	}
 }

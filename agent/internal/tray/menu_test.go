@@ -28,8 +28,12 @@ func walk(items []Item, f func(Item)) {
 	}
 }
 
+// With the setup window (PR-4) the status line opens it and the menu has
+// an item for it.
 func TestMenuKorean(t *testing.T) {
-	got := strings.Join(labels(Menu(ready(LangKo))), "\n")
+	s := ready(LangKo)
+	s.Setup = true
+	got := strings.Join(labels(Menu(s)), "\n")
 	want := strings.Join([]string{
 		"Askorus · 연결됨 · 폰 2대 · AI 2개",
 		"-",
@@ -60,7 +64,6 @@ func TestMenuEnglish(t *testing.T) {
 	want := strings.Join([]string{
 		"Askorus · Needs attention: Sign in to Tailscale",
 		"-",
-		"Open setup",
 		"Paired devices",
 		"› No paired phones",
 		"Sign in to Tailscale",
@@ -75,6 +78,34 @@ func TestMenuEnglish(t *testing.T) {
 	if got != want {
 		t.Fatalf("menu:\n%s\nwant:\n%s", got, want)
 	}
+}
+
+// Until the agent has the setup window, the status line does nothing and
+// no item opens it; without a logs folder that item is off.
+func TestMenuWithoutSetup(t *testing.T) {
+	s := ready(LangEn)
+	items := Menu(s)
+	if items[0].Enabled || items[0].Local != "" {
+		t.Errorf("status line %+v", items[0])
+	}
+	walk(items, func(it Item) {
+		if it.Local == LocalOpenSetup {
+			t.Errorf("%q opens the setup window", it.Label)
+		}
+		if it.Local == LocalOpenLogs && !it.Enabled {
+			t.Errorf("logs folder off with a folder")
+		}
+	})
+	s.Setup = true
+	if items := Menu(s); !items[0].Enabled || items[0].Local != LocalOpenSetup {
+		t.Errorf("status line with setup %+v", items[0])
+	}
+	s.Logs = ""
+	walk(Menu(s), func(it Item) {
+		if it.Local == LocalOpenLogs && it.Enabled {
+			t.Errorf("logs folder on without a folder")
+		}
+	})
 }
 
 // Every request in the menu is one the agent takes; the ones that change

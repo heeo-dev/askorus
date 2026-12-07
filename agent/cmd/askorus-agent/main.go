@@ -113,6 +113,9 @@ Usage / 사용법:
   askorus-agent autostart on | off | status
       start the agent at logon, with normal rights
       로그인할 때 에이전트를 일반 권한으로 켭니다
+  askorus-agent tray on | off | status
+      show the agent's icon in the Windows taskbar while it runs (on by default)
+      에이전트가 도는 동안 Windows 작업표시줄에 아이콘을 보입니다 (기본은 켬)
   askorus-agent path on | off | status
       put the folder of this askorus-agent program on this user's PATH
       이 askorus-agent 프로그램이 있는 폴더를 이 사용자의 PATH에 넣습니다
@@ -141,6 +144,11 @@ func main() {
 	// internal/dialog. Not a command for people, so it is not in the usage.
 	if len(os.Args) == 4 && os.Args[1] == dialog.SelfArg {
 		os.Exit(dialog.Show(os.Args[2], os.Args[3]))
+	}
+	// The taskbar icon is the agent run by serve as its child (#59): see
+	// tray.go. Not a command for people either.
+	if len(os.Args) >= 2 && os.Args[1] == trayUIArg {
+		os.Exit(trayUICmd(os.Args[2:]))
 	}
 	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
 		printError(os.Stderr, err)
@@ -199,6 +207,8 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		return autostartCmd(args[1:], out)
 	case "path":
 		return pathCmd(args[1:], out)
+	case "tray":
+		return trayCmd(dir, args[1:], out)
 	case "setup":
 		return setupCmd(dir, args[1:], in, out)
 	case "check":
@@ -450,12 +460,14 @@ func serve(dir string, args []string) error {
 			defer madeStore.Close()
 		}
 	}
+	pairer := &pairing.Pairer{Dir: dir, Devices: store, Confirm: screenConfirm()}
+	updater := newPhoneUpdater(dir, store, logger, func() { handOverOnce.Do(func() { close(handedOver) }) })
 	apiSrv := api.New(api.Options{
 		Version:         version,
 		Hostname:        host,
 		Adapters:        append([]core.Adapter{adapter}, askOnly...),
 		Devices:         store,
-		Pairer:          &pairing.Pairer{Dir: dir, Devices: store, Confirm: screenConfirm()},
+		Pairer:          pairer,
 		Logger:          logger,
 		Hosts:           watch.hosts,
 		Owner:           watch.owner,
@@ -475,7 +487,7 @@ func serve(dir string, args []string) error {
 		Refine:           refineOn,
 		Uploads:          photos,
 		Made:             madeStore,
-		Updater:          newPhoneUpdater(dir, store, logger, func() { handOverOnce.Do(func() { close(handedOver) }) }),
+		Updater:          updater,
 	})
 	// The API listens inside the tailnet only: no port is opened on the
 	// PC's own addresses, not even 127.0.0.1.
@@ -502,6 +514,18 @@ func serve(dir string, args []string) error {
 	go rec.run(recCtx)
 	go watch.run(recCtx)
 	go awakeWatch(recCtx, dir, adapter, adapter, time.Minute)
+	// The taskbar icon (#59), on Windows in a session with a screen. Its
+	// Quit stops the agent (decision K).
+	quitReq := make(chan struct{})
+	var quitOnce sync.Once
+	trayCtx, stopTray := context.WithCancel(ctx)
+	defer stopTray()
+	var icon *trayHost
+	if trayMayRun() {
+		icon = startTray(trayCtx, &trayDeps{dir: dir, logger: logger, watch: watch, store: store, pairer: pairer,
+			adapters: append([]core.Adapter{adapter}, askOnly...), updater: updater, work: apiSrv,
+			quit: func() { quitOnce.Do(func() { close(quitReq) }) }})
+	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	var serveErr error
@@ -516,8 +540,15 @@ func serve(dir string, args []string) error {
 		logger.Info("stop requested")
 	case <-handedOver:
 		logger.Info("stopping for an update")
+	case <-quitReq:
+		logger.Info("quit from the taskbar icon")
 	}
 	logger.Info("stopping")
+	// The icon goes first: it shows nothing true once the agent stops.
+	stopTray()
+	if icon != nil {
+		icon.wait()
+	}
 	bound.begin(0)
 	stopHTTP(srv, requestsWait, logger)
 	apiSrv.Close()                       // ends asks still running, with their AI processes
