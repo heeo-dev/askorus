@@ -55,7 +55,7 @@ func newPhoneEnv(t *testing.T) phoneEnv {
 	}
 	_, d, _ := store.Add("Galaxy S23")
 	ended := make(chan struct{}, 1)
-	u := newPhoneUpdater(p.dir, store, func() { ended <- struct{}{} })
+	u := newPhoneUpdater(p.dir, store, nil, func() { ended <- struct{}{} })
 	return phoneEnv{updatePC: p, u: u, store: store, phone: d.ID, ended: ended}
 }
 
@@ -303,5 +303,96 @@ func TestDevicesUpdateCommand(t *testing.T) {
 		if err := devicesCmd(e.dir, args, &out); err == nil {
 			t.Errorf("%q ran", args)
 		}
+	}
+}
+
+// The taskbar icon's Update (#59) takes the phone's way: new work is held,
+// the new program takes over, and the record says the PC started it, from
+// the swap to the end that update-finish writes. No paired phone is needed,
+// nor one allowed to update.
+func TestPCUpdaterHandsOver(t *testing.T) {
+	e := newPhoneEnv(t)
+	e.store.SetUpdate(e.phone, false)
+	w := &fakeWork{}
+	if err := e.u.StartFromPC("0.5.2", w); !errors.Is(err, api.ErrUpdateChanged) {
+		t.Fatalf("another version than the latest: %v", err)
+	}
+	if err := e.u.StartFromPC("0.5.1", w); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-e.ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the agent was not told to end")
+	}
+	<-e.done
+	if h := w.held(); len(h) != 1 || !h[0] || w.waits != 1 {
+		t.Fatalf("holds %v, waits %d", h, w.waits)
+	}
+	pr, _ := update.ReadProgress(e.dir)
+	if pr.State != update.ProgressDone || pr.By != update.ByPC {
+		t.Fatalf("progress: %+v", pr)
+	}
+	if st := e.u.Status(context.Background(), e.phone); st.Last == nil || st.Last.By != api.UpdateByPC {
+		t.Fatalf("last: %+v", st.Last)
+	}
+}
+
+// A phone's update keeps its device id in the record on the PC; phones see
+// only that a phone started it.
+func TestPhoneUpdaterRecordsThePhone(t *testing.T) {
+	e := newPhoneEnv(t)
+	if err := e.u.Start(e.phone, "0.5.1", &fakeWork{}); err != nil {
+		t.Fatal(err)
+	}
+	<-e.ended
+	<-e.done
+	pr, _ := update.ReadProgress(e.dir)
+	if pr.State != update.ProgressDone || pr.By != e.phone {
+		t.Fatalf("progress: %+v", pr)
+	}
+	if st := e.u.Status(context.Background(), e.phone); st.Last == nil || st.Last.By != api.UpdateByPhone {
+		t.Fatalf("last: %+v", st.Last)
+	}
+	// A record from before 0.7.0 has no one.
+	update.WriteProgress(e.dir, update.Progress{From: "0.5.0", To: "0.5.1", State: update.ProgressDone, At: time.Now()})
+	if st := e.u.Status(context.Background(), e.phone); st.Last == nil || st.Last.By != "" {
+		t.Fatalf("old last: %+v", st.Last)
+	}
+}
+
+// A request without a device never stands for the PC, and the PC is
+// refused what the phone is refused for the agent's own reasons.
+func TestUpdaterOrigins(t *testing.T) {
+	e := newPhoneEnv(t)
+	w := &fakeWork{}
+	if err := e.u.Start("", "0.5.1", w); !errors.Is(err, api.ErrUpdateNotAllowed) {
+		t.Errorf("no device: %v", err)
+	}
+	if i := e.u.Info(""); i.Allowed {
+		t.Error("no device may update")
+	}
+	e.run("off")
+	if err := e.u.StartFromPC("0.5.1", w); !errors.Is(err, api.ErrUpdateOff) {
+		t.Errorf("the PC with updates off: %v", err)
+	}
+	e.run("on")
+	if len(w.held()) != 0 || len(e.launches) != 0 || e.program() != "agent 0.5.0" {
+		t.Fatalf("a refused start changed something: %v %q %q", w.held(), e.launches, e.program())
+	}
+	// Nothing taken: the record still says who tried.
+	update.Says = func(string) (string, error) { return "askorus-agent 0.4.9", nil }
+	if err := e.u.StartFromPC("0.5.1", w); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(w.held()) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("the hold was never let go")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if pr, _ := update.ReadProgress(e.dir); pr.State != update.ProgressNotTaken || pr.By != update.ByPC {
+		t.Fatalf("progress: %+v", pr)
 	}
 }

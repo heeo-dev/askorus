@@ -5,10 +5,14 @@ package main
 // agent: it holds new work, waits up to ten minutes for questions still
 // being answered, swaps the program in and starts it as update-finish, then
 // ends itself so the new agent can take over.
+//
+// The taskbar icon's Update (#59) takes the same way (StartFromPC): only
+// who started it differs, which the log and the update's record keep.
 
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"runtime"
 	"sync"
@@ -27,6 +31,7 @@ type phoneUpdater struct {
 	dir     string
 	devices *devices.Store
 	checker *update.Checker
+	logger  *slog.Logger
 	// end ends this agent once the new program is started.
 	end func()
 
@@ -34,8 +39,36 @@ type phoneUpdater struct {
 	running bool
 }
 
-func newPhoneUpdater(dir string, store *devices.Store, end func()) *phoneUpdater {
-	return &phoneUpdater{dir: dir, devices: store, checker: updateChecker(dir), end: end}
+func newPhoneUpdater(dir string, store *devices.Store, logger *slog.Logger, end func()) *phoneUpdater {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	return &phoneUpdater{dir: dir, devices: store, checker: updateChecker(dir), logger: logger, end: end}
+}
+
+// updateOrigin is who asks for an update: a paired phone, or the person at
+// the PC (the taskbar icon, #59). The PC is never reached from the API: a
+// phone's request always carries its own device id.
+type updateOrigin struct {
+	device string // the phone's device id; "" for the PC
+}
+
+// by is the origin as update.Progress.By records it.
+func (o updateOrigin) by() string {
+	if o.device == "" {
+		return update.ByPC
+	}
+	return o.device
+}
+
+// allowed reports whether the origin may start an update: a paired phone
+// unless the PC turned it off for it, and always the person at the PC.
+func (u *phoneUpdater) allowed(o updateOrigin) bool {
+	if o.device == "" {
+		return true
+	}
+	d, ok := u.devices.Get(o.device)
+	return ok && !d.NoUpdate
 }
 
 // why is the code for why this agent cannot update itself ("" when it can).
@@ -62,8 +95,7 @@ func (u *phoneUpdater) Info(device string) api.UpdateInfo {
 	}
 	i := api.UpdateInfo{On: cfg.UpdatesOn(), Why: updateWhy(cfg)}
 	i.Can = i.Why == ""
-	d, ok := u.devices.Get(device)
-	i.Allowed = ok && !d.NoUpdate
+	i.Allowed = device != "" && u.allowed(updateOrigin{device: device})
 	return i
 }
 
@@ -73,7 +105,7 @@ func (u *phoneUpdater) Status(ctx context.Context, device string) api.UpdateStat
 	st.Running = u.running
 	u.mu.Unlock()
 	if p, ok := update.ReadProgress(u.dir); ok {
-		st.Last = &api.UpdateLast{From: p.From, To: p.To, State: p.State, Reason: p.Reason, At: p.At}
+		st.Last = &api.UpdateLast{From: p.From, To: p.To, State: p.State, Reason: p.Reason, At: p.At, By: lastBy(p.By)}
 	}
 	if !st.On {
 		return st // off: GitHub is asked nothing
@@ -103,17 +135,45 @@ func checkErrorCode(err error) string {
 	return "unreachable"
 }
 
+// lastBy is who started the last update as phones see it: "pc", "phone",
+// or nothing for a record from before 0.7.0. A phone's device id stays on
+// the PC (phones do not see each other's).
+func lastBy(by string) string {
+	switch by {
+	case "":
+		return ""
+	case update.ByPC:
+		return api.UpdateByPC
+	}
+	return api.UpdateByPhone
+}
+
+// Start is the phone's go (POST /v1/update). A request with no device is
+// refused: it never stands for the PC.
 func (u *phoneUpdater) Start(device, want string, w api.Work) error {
+	if device == "" {
+		return api.ErrUpdateNotAllowed
+	}
+	return u.start(updateOrigin{device: device}, want, w)
+}
+
+// StartFromPC is the taskbar icon's Update (#59): the same way as a
+// phone's, started by the person at the PC.
+func (u *phoneUpdater) StartFromPC(want string, w api.Work) error {
+	return u.start(updateOrigin{}, want, w)
+}
+
+func (u *phoneUpdater) start(o updateOrigin, want string, w api.Work) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.running {
 		return api.ErrUpdateRunning
 	}
-	info := u.Info(device)
-	if !info.Can {
+	cfg0, err := config.Load(u.dir)
+	if err != nil || updateWhy(cfg0) != "" {
 		return api.ErrUpdateOff
 	}
-	if !info.Allowed {
+	if !u.allowed(o) {
 		return api.ErrUpdateNotAllowed
 	}
 	cfg, err := config.Load(u.dir)
@@ -146,7 +206,8 @@ func (u *phoneUpdater) Start(device, want string, w api.Work) error {
 		return api.ErrUpdateChanged
 	}
 	u.running = true
-	go u.run(device, cfg, exe, f, w)
+	u.logger.Info("update started", "by", o.by(), "from", version, "to", f.Latest)
+	go u.run(o, cfg, exe, f, w)
 	return nil
 }
 
@@ -158,9 +219,9 @@ var updateRetryAfter = time.Hour
 // update and this phone may have been turned off, the phone disconnected,
 // or the release changed or expired meanwhile. It returns the release to
 // take.
-func (u *phoneUpdater) stillGo(device string, f update.Found) (update.Found, error) {
-	info := u.Info(device)
-	if !info.Can || !info.Allowed {
+func (u *phoneUpdater) stillGo(o updateOrigin, f update.Found) (update.Found, error) {
+	cfg, err := config.Load(u.dir)
+	if err != nil || updateWhy(cfg) != "" || !u.allowed(o) {
 		return update.Found{}, errors.New("updates were turned off, or this phone was disconnected or turned off, while the agent waited")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -175,28 +236,30 @@ func (u *phoneUpdater) stillGo(device string, f update.Found) (update.Found, err
 	return now, nil
 }
 
-// run is the update after the phone's go: hold, wait, hand over, end.
-func (u *phoneUpdater) run(device string, cfg config.Config, exe string, f update.Found, w api.Work) {
+// run is the update after the go: hold, wait, hand over, end.
+func (u *phoneUpdater) run(o updateOrigin, cfg config.Config, exe string, f update.Found, w api.Work) {
 	to := f.Latest
 	w.Hold(true)
 	ctx, cancel := context.WithTimeout(context.Background(), updateWorkWait)
 	_ = w.WaitIdle(ctx) // after ten minutes what still runs is cut off, as the phone said
 	cancel()
 	err := error(nil)
-	if f, err = u.stillGo(device, f); err == nil {
-		err = handOver(u.dir, cfg, exe, f, os.Getpid(), true)
+	if f, err = u.stillGo(o, f); err == nil {
+		err = handOver(u.dir, cfg, exe, f, os.Getpid(), true, o.by())
 	}
 	if err != nil {
 		// Nothing was changed (or it was put back): work goes on.
 		if p, ok := update.ReadProgress(u.dir); !ok || p.To != to || p.State == update.ProgressSwapped || p.State == update.ProgressFinishing {
-			_ = update.WriteProgress(u.dir, update.Progress{From: version, To: to, State: update.ProgressNotTaken, Reason: err.Error(), At: updateNow()})
+			_ = update.WriteProgress(u.dir, update.Progress{From: version, To: to, State: update.ProgressNotTaken, Reason: err.Error(), At: updateNow(), By: o.by()})
 		}
+		u.logger.Warn("update not taken", "by", o.by(), "to", to, "err", err.Error())
 		w.Hold(false)
 		u.mu.Lock()
 		u.running = false
 		u.mu.Unlock()
 		return
 	}
+	u.logger.Info("update handed over", "by", o.by(), "to", to)
 	u.end() // the new program waits for this agent to end
 }
 

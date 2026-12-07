@@ -57,6 +57,19 @@ jobs:
           GOOS=darwin GOARCH=arm64 go build -trimpath -tags ts_omit_peerapiserver,ts_omit_c2n,ts_omit_logtail -o "${RUNNER_TEMP}/a1" ./cmd/askorus-agent
           GOOS=darwin GOARCH=amd64 go build -trimpath -tags ts_omit_peerapiserver,ts_omit_c2n,ts_omit_logtail -o "${RUNNER_TEMP}/a2" ./cmd/askorus-agent
           GOOS=linux GOARCH=arm64 go build -trimpath -tags ts_omit_peerapiserver,ts_omit_c2n,ts_omit_logtail -o "${RUNNER_TEMP}/a3" ./cmd/askorus-agent
+      # The Windows code (the taskbar icon of #59 and the rest): vetted with its
+      # tests and built, so that a change pushed without a Windows PC cannot
+      # break the Windows agent unseen. Its tests run on the developer's Windows
+      # PC (scripts/test-all.ps1). Releases have only amd64; arm64 is checked
+      # so that the Windows-only code stays free of CPU guesses. Once is
+      # enough: on the Linux runner, the quicker one.
+      - name: vet and build for Windows
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          for arch in amd64 arm64; do
+            GOOS=windows GOARCH=$arch go vet -tags ts_omit_peerapiserver,ts_omit_c2n,ts_omit_logtail ./...
+            GOOS=windows GOARCH=$arch go build -trimpath -tags ts_omit_peerapiserver,ts_omit_c2n,ts_omit_logtail -o "${RUNNER_TEMP}/askorus-agent-windows-$arch.exe" ./cmd/askorus-agent
+          done
       # The app's Tailscale bridge (#57): vetted as the Android app builds it, and its tests.
       - name: tsbridge
         working-directory: tsbridge
