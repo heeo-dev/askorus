@@ -92,7 +92,16 @@ type UpdateLast struct {
 	State  string    `json:"state"` // swapped, done, rolled-back, failed
 	Reason string    `json:"reason,omitempty"`
 	At     time.Time `json:"at"`
+	// By is who started it: UpdateByPC or UpdateByPhone (#59). Absent for
+	// an update from before 0.7.0.
+	By string `json:"by,omitempty"`
 }
+
+// The values of UpdateLast.By.
+const (
+	UpdateByPC    = "pc"    // the person at the PC (terminal or taskbar icon)
+	UpdateByPhone = "phone" // a paired phone
+)
 
 // UpdateStatus is GET /v1/update.
 type UpdateStatus struct {

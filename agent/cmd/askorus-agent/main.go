@@ -475,7 +475,7 @@ func serve(dir string, args []string) error {
 		Refine:           refineOn,
 		Uploads:          photos,
 		Made:             madeStore,
-		Updater:          newPhoneUpdater(dir, store, func() { handOverOnce.Do(func() { close(handedOver) }) }),
+		Updater:          newPhoneUpdater(dir, store, logger, func() { handOverOnce.Do(func() { close(handedOver) }) }),
 	})
 	// The API listens inside the tailnet only: no port is opened on the
 	// PC's own addresses, not even 127.0.0.1.
