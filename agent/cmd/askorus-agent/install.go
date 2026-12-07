@@ -349,6 +349,10 @@ func checkCmd(dir string, out io.Writer) error {
 		}
 	}
 
+	if l, ok := trayLine(dir, cfg); ok {
+		c.line("warn", l)
+	}
+
 	if store, err := devices.Open(dir); err == nil {
 		if list, _ := store.List(); len(list) > 0 {
 			c.line("ok", m("%d paired devices", "짝 맺은 기기 %d개", len(list)))

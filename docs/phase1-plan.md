@@ -709,7 +709,7 @@ F8-1·F8-2 결과(2026-10-28):
 | 짝 맺은 기기 › (기기마다) 연결 끊기 | Paired devices › Disconnect | 묻고 `devices revoke`와 같은 일 |
 | Tailscale 로그인 / 로그아웃 | Sign in to / Sign out of Tailscale | 로그인은 링크를 받아 브라우저로 연다(로그인은 사람이 브라우저에서 한다). 로그아웃은 묻고 한다 |
 | 업데이트 확인 / 0.x.y로 업데이트 | Check for updates / Update to 0.x.y | A, B. 업데이트가 꺼져 있으면 흐리게 "업데이트 꺼짐" |
-| 로그인할 때 켜기 ✓ | Start at sign-in | `autostart on/off` |
+| 로그인할 때 켜기 ✓ | Start at sign-in | `autostart on/off`. `ASKORUS_AGENT_DIR`로 띄운 에이전트(시험용 등)의 아이콘은 Run 값을 바꾸지 않고 '바꾸지 못함' 풍선으로 알린다. Run 값은 PC에 설치된 진짜 에이전트의 것이다(2026-12-08 메인테이너 결정, R-204) |
 | 기록 폴더 열기 | Open logs folder | 탐색기로 연다 |
 | 정보 | About | 버전, 공식 제품이 아니라는 말, 라이선스, GitHub, 문의, 업데이트가 기본으로 켜져 있다는 것과 끄는 법 |
 | 끝내기 | Quit | "폰에서 이 PC에 연결할 수 없게 됩니다"를 묻고 에이전트를 끈다(K) |

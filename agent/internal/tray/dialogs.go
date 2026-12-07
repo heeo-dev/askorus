@@ -1,0 +1,144 @@
+package tray
+
+import "fmt"
+
+// The words of the icon's message boxes and balloons, in both languages.
+// Like the menu they follow docs/brand/README.md: 버전 and 업데이트, no
+// long dash, and Askorus takes 가/를/는.
+
+type words struct {
+	confirmRevoke, confirmLogout, confirmUpdate, busy, confirmQuit string
+	about                                                          string
+	newer, upToDate, checkFailed                                   string
+	updateRefused, updateChanged, updateFailedRecently, updateOff  string
+	noLoginLink, autostartFailed, failed                           string
+}
+
+var wordsBy = map[string]words{
+	LangKo: {
+		confirmRevoke: "%s 연결을 끊을까요?\n\n이 폰은 다시 짝 맺을 때까지 이 PC에 닿지 못합니다.",
+		confirmLogout: "이 PC를 Tailscale에서 로그아웃할까요?\n\n다시 로그인할 때까지 폰에서 이 PC에 닿지 못합니다. 짝 맺은 폰은 그대로입니다.",
+		confirmUpdate: "%s 버전으로 업데이트할까요?\n\n업데이트하는 동안 폰이 잠깐 끊깁니다. 답을 기다리는 질문이 있으면 끝날 때까지 10분까지 기다립니다.",
+		busy:          "\n\n지금 답을 기다리는 질문 %d개, 열어 둔 폴더 %d개",
+		confirmQuit:   "Askorus 에이전트를 끌까요?\n\n폰에서 이 PC에 연결할 수 없게 됩니다. 다시 켜려면 터미널에서 askorus-agent start를 실행하세요.",
+		about: "Askorus PC 에이전트 %s\n\n" +
+			"Anthropic, OpenAI, Google의 공식 제품이 아닙니다.\n" +
+			"라이선스: Apache-2.0\n" +
+			"https://github.com/heeo-dev/askorus\n\n" +
+			"업데이트는 기본으로 켜져 있습니다. 끄려면 터미널에서 askorus-agent update off를 실행하세요.",
+		newer:                "새 버전이 있습니다: %s. 메뉴에서 업데이트할 수 있습니다.",
+		upToDate:             "지금 버전(%s)이 최신입니다.",
+		checkFailed:          "새 버전을 확인하지 못했습니다. 잠시 뒤 다시 해 보세요.",
+		updateRefused:        "업데이트를 시작하지 못했습니다. 터미널에서 askorus-agent update status로 확인하세요.",
+		updateChanged:        "최신 버전이 바뀌었습니다. 업데이트 확인을 다시 눌러 보세요.",
+		updateFailedRecently: "이 버전은 방금 켜지지 않아 되돌렸습니다. 한 시간 뒤 다시 해 보세요.",
+		updateOff:            "이 에이전트는 스스로 업데이트하지 않습니다. 터미널에서 askorus-agent update status로 확인하세요.",
+		noLoginLink:          "Tailscale 로그인 링크를 받지 못했습니다. 터미널에서 askorus-agent login을 실행해 보세요.",
+		autostartFailed:      "로그인할 때 켜기를 바꾸지 못했습니다. 터미널에서 askorus-agent autostart를 실행해 보세요.",
+		failed:               "하지 못했습니다. 기록 폴더의 agent.log에 까닭이 있습니다.",
+	},
+	LangEn: {
+		confirmRevoke: "Disconnect %s?\n\nThis phone cannot reach this PC until it pairs again.",
+		confirmLogout: "Sign this PC out of Tailscale?\n\nPhones cannot reach this PC until it signs in again. Paired phones stay paired.",
+		confirmUpdate: "Update to %s?\n\nPhones lose this PC for a moment while it updates. Questions still being answered are waited for, up to 10 minutes.",
+		busy:          "\n\nRight now: %d questions being answered, %d folders kept open",
+		confirmQuit:   "Quit the Askorus agent?\n\nPhones cannot reach this PC until it runs again. To start it again, run askorus-agent start in a terminal.",
+		about: "Askorus PC agent %s\n\n" +
+			"Not an official product of Anthropic, OpenAI or Google.\n" +
+			"License: Apache-2.0\n" +
+			"https://github.com/heeo-dev/askorus\n\n" +
+			"Updates are on by default. To turn them off, run askorus-agent update off in a terminal.",
+		newer:                "A new version is out: %s. Update from the menu.",
+		upToDate:             "This version (%s) is the newest.",
+		checkFailed:          "Could not check for a new version. Try again in a while.",
+		updateRefused:        "The update did not start. See askorus-agent update status in a terminal.",
+		updateChanged:        "The newest version changed. Check for updates again.",
+		updateFailedRecently: "This version did not come up a moment ago and was rolled back. Try again in an hour.",
+		updateOff:            "This agent does not update itself. See askorus-agent update status in a terminal.",
+		noLoginLink:          "No Tailscale sign-in link came. Try askorus-agent login in a terminal.",
+		autostartFailed:      "Start at sign-in could not be changed. Try askorus-agent autostart in a terminal.",
+		failed:               "That did not work. agent.log in the logs folder says why.",
+	},
+}
+
+func wordsFor(lang string) words {
+	if w, ok := wordsBy[lang]; ok {
+		return w
+	}
+	return wordsBy[LangEn]
+}
+
+// Confirm is what the icon asks before it sends r (Item.Confirm).
+func Confirm(s Snapshot, r Request) string {
+	w := wordsFor(s.Lang)
+	switch r.Do {
+	case DoRevoke:
+		name := r.Arg
+		for _, d := range s.Devices {
+			if d.ID == r.Arg {
+				name = d.Name
+			}
+		}
+		return fmt.Sprintf(w.confirmRevoke, name)
+	case DoTailscaleLogout:
+		return w.confirmLogout
+	case DoUpdateStart:
+		text := fmt.Sprintf(w.confirmUpdate, r.Arg)
+		if s.Update.BusyAsks > 0 || s.Update.BusyFolders > 0 {
+			text += fmt.Sprintf(w.busy, s.Update.BusyAsks, s.Update.BusyFolders)
+		}
+		return text
+	case DoQuit:
+		return w.confirmQuit
+	}
+	return ""
+}
+
+// About is the About box.
+func About(s Snapshot) string {
+	return fmt.Sprintf(wordsFor(s.Lang).about, s.Update.Current)
+}
+
+// The balloons the agent sends after a request (decision O: one per event).
+const (
+	NoteNewer                = "newer"
+	NoteUpToDate             = "up-to-date"
+	NoteCheckFailed          = "check-failed"
+	NoteUpdateRefused        = "update-refused"
+	NoteUpdateChanged        = "update-changed"
+	NoteUpdateFailedRecently = "update-failed-recently"
+	NoteUpdateOff            = "update-off"
+	NoteNoLoginLink          = "no-login-link"
+	NoteAutostartFailed      = "autostart-failed"
+	NoteFailed               = "failed"
+)
+
+// Note is the balloon of kind in lang; arg fills a version where the kind
+// has one.
+func Note(lang, kind, arg string) Notice {
+	w := wordsFor(lang)
+	var text string
+	switch kind {
+	case NoteNewer:
+		text = fmt.Sprintf(w.newer, arg)
+	case NoteUpToDate:
+		text = fmt.Sprintf(w.upToDate, arg)
+	case NoteCheckFailed:
+		text = w.checkFailed
+	case NoteUpdateRefused:
+		text = w.updateRefused
+	case NoteUpdateChanged:
+		text = w.updateChanged
+	case NoteUpdateFailedRecently:
+		text = w.updateFailedRecently
+	case NoteUpdateOff:
+		text = w.updateOff
+	case NoteNoLoginLink:
+		text = w.noLoginLink
+	case NoteAutostartFailed:
+		text = w.autostartFailed
+	default:
+		text = w.failed
+	}
+	return Notice{Title: "Askorus", Text: text}.Fit()
+}

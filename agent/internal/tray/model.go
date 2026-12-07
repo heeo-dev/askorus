@@ -18,15 +18,20 @@ import (
 
 // Snapshot is everything the icon shows, as the agent sees it now.
 type Snapshot struct {
-	Lang      string    `json:"lang"` // LangKo or LangEn
-	Tailnet   Tailnet   `json:"tailnet"`
-	Devices   []Device  `json:"devices,omitempty"`
-	AIs       []AI      `json:"ais,omitempty"`
-	Update    Update    `json:"update"`
-	PairAsks  bool      `json:"pairAsks,omitempty"` // a phone waits for the PC's yes or no (#58)
-	Autostart bool      `json:"autostart,omitempty"`
-	SetupDone bool      `json:"setupDone,omitempty"`
-	Now       time.Time `json:"now"` // when the agent made it; expiry is judged against it
+	Lang      string   `json:"lang"` // LangKo or LangEn
+	Tailnet   Tailnet  `json:"tailnet"`
+	Devices   []Device `json:"devices,omitempty"`
+	AIs       []AI     `json:"ais,omitempty"`
+	Update    Update   `json:"update"`
+	PairAsks  bool     `json:"pairAsks,omitempty"` // a phone waits for the PC's yes or no (#58)
+	Autostart bool     `json:"autostart,omitempty"`
+	SetupDone bool     `json:"setupDone,omitempty"`
+	// Setup says the agent has the setup window (part 29, PR-4); until
+	// then the menu has no item for it and its status line does nothing.
+	Setup bool `json:"setup,omitempty"`
+	// Logs is the folder Open logs folder shows: the agent's logs folder.
+	Logs string    `json:"logs,omitempty"`
+	Now  time.Time `json:"now"` // when the agent made it; expiry is judged against it
 }
 
 // Tailnet is the agent's own Tailscale device (#57).
@@ -67,6 +72,9 @@ type Update struct {
 	Latest  string `json:"latest,omitempty"`
 	Newer   bool   `json:"newer,omitempty"`
 	Running bool   `json:"running,omitempty"`
+	// The work an update would cut off now, for the question before it.
+	BusyAsks    int `json:"busyAsks,omitempty"`
+	BusyFolders int `json:"busyFolders,omitempty"`
 }
 
 // Icon is the picture the icon shows.

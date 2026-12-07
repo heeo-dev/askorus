@@ -157,6 +157,13 @@ func (u *phoneUpdater) Start(device, want string, w api.Work) error {
 	return u.start(updateOrigin{device: device}, want, w)
 }
 
+// isRunning reports whether an update is under way.
+func (u *phoneUpdater) isRunning() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.running
+}
+
 // StartFromPC is the taskbar icon's Update (#59): the same way as a
 // phone's, started by the person at the PC.
 func (u *phoneUpdater) StartFromPC(want string, w api.Work) error {

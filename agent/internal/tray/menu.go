@@ -34,20 +34,25 @@ const (
 func Menu(s Snapshot) []Item {
 	t := textFor(s.Lang)
 	sep := Item{Separator: true}
-	items := []Item{
-		{Label: StatusLine(s), Enabled: true, Local: LocalOpenSetup},
-		sep,
-		{Label: t.openSetup, Enabled: true, Local: LocalOpenSetup},
+	status := Item{Label: StatusLine(s)}
+	if s.Setup {
+		status.Enabled, status.Local = true, LocalOpenSetup
+	}
+	items := []Item{status, sep}
+	if s.Setup {
+		items = append(items, Item{Label: t.openSetup, Enabled: true, Local: LocalOpenSetup})
+	}
+	items = append(items,
 		devicesItem(t, s),
 		tailscaleItem(t, s),
 		updateItem(t, s),
 		sep,
-		{Label: t.autostart, Enabled: true, Checked: s.Autostart, Request: autostartRequest(!s.Autostart)},
-		{Label: t.openLogs, Enabled: true, Local: LocalOpenLogs},
-		{Label: t.about, Enabled: true, Local: LocalAbout},
+		Item{Label: t.autostart, Enabled: true, Checked: s.Autostart, Request: autostartRequest(!s.Autostart)},
+		Item{Label: t.openLogs, Enabled: s.Logs != "", Local: LocalOpenLogs},
+		Item{Label: t.about, Enabled: true, Local: LocalAbout},
 		sep,
-		{Label: t.quit, Enabled: true, Request: &Request{Do: DoQuit}, Confirm: true},
-	}
+		Item{Label: t.quit, Enabled: true, Request: &Request{Do: DoQuit}, Confirm: true},
+	)
 	return items
 }
 

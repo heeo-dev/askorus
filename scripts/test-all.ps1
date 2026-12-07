@@ -96,6 +96,10 @@ Step 'tsbridge: tests' $bridge 'go' @('test', '-tags', $tsTags, '-count=1', './.
 # updated there with a test agent on a port of its own.
 Step 'install script' $root 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'test-install.ps1')) '^(ALL PASSED|   FAIL)'
 
+# The taskbar icon's process (#59): a test agent on a port of its own runs
+# its icon without a window, dies, updates and rolls back from the icon.
+Step 'taskbar icon' $root 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'test-tray.ps1')) '^(ALL PASSED|   FAIL)'
+
 if (-not (Test-Path (Join-Path $app 'node_modules'))) { Step 'app: npm ci' $app 'npm' @('ci', '--no-audit', '--no-fund') }
 Step 'app: typecheck' $app 'npx' @('tsc', '--noEmit')
 # Two jest workers (2026-11-19): with as many as the PC has cores, Claude Code

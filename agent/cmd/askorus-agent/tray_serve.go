@@ -1,0 +1,307 @@
+package main
+
+// What serve gives its taskbar icon (#59): the snapshot it shows and the
+// work behind each request. The request's form was checked when it was
+// read (tray.DecodeRequest); here it is checked against the agent's own
+// state before anything is done.
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/heeo-dev/askorus/agent/internal/api"
+	"github.com/heeo-dev/askorus/agent/internal/config"
+	"github.com/heeo-dev/askorus/agent/internal/core"
+	"github.com/heeo-dev/askorus/agent/internal/devices"
+	"github.com/heeo-dev/askorus/agent/internal/pairing"
+	"github.com/heeo-dev/askorus/agent/internal/tray"
+	"github.com/heeo-dev/askorus/agent/internal/tsnode"
+	"github.com/heeo-dev/askorus/agent/internal/update"
+)
+
+// trayMayRun says whether this serve shows an icon at all: on Windows, in
+// a session with a screen, and not in a test run without the Tailscale
+// node (unless the test asks for the headless icon).
+func trayMayRun() bool {
+	if testTrayHeadless() {
+		return true
+	}
+	return traySupported() && os.Getenv(noNodeEnv) != "1" && trayPossible()
+}
+
+// trayDeps is what serve has that the icon shows or uses.
+type trayDeps struct {
+	dir      string
+	logger   *slog.Logger
+	watch    *nodeWatch
+	store    *devices.Store
+	pairer   *pairing.Pairer
+	adapters []core.Adapter
+	updater  *phoneUpdater
+	work     api.Work
+	quit     func()
+
+	mu  sync.Mutex
+	ais []tray.AI
+}
+
+// startTray runs the icon until ctx ends; wait on the host before the
+// agent ends.
+func startTray(ctx context.Context, d *trayDeps) *trayHost {
+	trayRetryFromEnv()
+	h := newTrayHost(d.dir, d.logger)
+	h.wanted = func() bool {
+		cfg, err := config.Load(d.dir)
+		return err == nil && cfg.TrayOn()
+	}
+	headless := testTrayHeadless()
+	h.spawn = func() (trayChild, error) { return startTrayProcess(d.logger, headless) }
+	h.snapshot = d.snapshot
+	h.act = d.actions().act
+	go d.watchAIs(ctx)
+	go h.run(ctx)
+	return h
+}
+
+// trayAIEvery is how often the icon's AI states are read again.
+var trayAIEvery = time.Minute
+
+// watchAIs reads the AIs' states now and then; each read can take a few
+// seconds (the CLIs' own status commands), so the snapshot never waits.
+func (d *trayDeps) watchAIs(ctx context.Context) {
+	for {
+		var ais []tray.AI
+		for _, a := range d.adapters {
+			c, cancel := context.WithTimeout(ctx, 30*time.Second)
+			ai := trayAI(a.Info(c))
+			cancel()
+			if ai.ID != "" {
+				ais = append(ais, ai)
+			}
+		}
+		d.mu.Lock()
+		d.ais = ais
+		d.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(trayAIEvery):
+		}
+	}
+}
+
+// trayAI is how the icon shows an AI: missing, not signed in, signed in
+// but ending soon (#60), or ready. An AI the icon does not know is left
+// out ("" ID).
+func trayAI(info core.AdapterInfo) tray.AI {
+	known := false
+	for _, id := range tray.AIIDs {
+		known = known || id == info.Agent
+	}
+	if !known {
+		return tray.AI{}
+	}
+	ai := tray.AI{ID: info.Agent, Name: displayName(info.Agent), State: tray.AIReady}
+	if !info.Available {
+		ai.State = tray.AIMissing
+		return ai
+	}
+	for _, n := range info.Notices {
+		switch {
+		case strings.HasSuffix(n, "_signed_out"):
+			ai.State = tray.AISignedOut
+			return ai
+		case strings.HasSuffix(n, "_login_expiring"):
+			ai.State = tray.AIExpiring
+		}
+	}
+	return ai
+}
+
+// snapshot is what the icon shows now. It asks no one outside the PC: the
+// newest version is the one the agent already knows (decision A).
+func (d *trayDeps) snapshot() tray.Snapshot {
+	s := tray.Snapshot{Lang: uiLang(), Logs: filepath.Join(d.dir, "logs"), Now: time.Now()}
+	if d.watch != nil {
+		st := d.watch.status()
+		s.Tailnet = tray.Tailnet{SignedIn: st.State == tsnode.StateRunning && st.Name != "", Account: st.Owner, KeyExpiry: st.KeyExpiry}
+	}
+	if d.store != nil {
+		if list, err := d.store.List(); err == nil {
+			for _, dv := range list {
+				s.Devices = append(s.Devices, tray.Device{ID: dv.ID, Name: dv.Name})
+			}
+		}
+	}
+	d.mu.Lock()
+	s.AIs = append([]tray.AI(nil), d.ais...)
+	d.mu.Unlock()
+	s.Update.Current = version
+	if cfg, err := config.Load(d.dir); err == nil {
+		s.Update.On = cfg.UpdatesOn()
+		s.Update.Can = updateWhy(cfg) == ""
+	}
+	if st, err := update.LoadState(d.dir); err == nil && st.Latest != "" {
+		s.Update.Latest, s.Update.Newer = st.Latest, update.Newer(st.Latest, version)
+	}
+	if d.updater != nil {
+		s.Update.Running = d.updater.isRunning()
+	}
+	if d.work != nil {
+		b := d.work.Busy()
+		s.Update.BusyAsks, s.Update.BusyFolders = b.Asks, b.Folders
+	}
+	if d.pairer != nil {
+		s.PairAsks = len(d.pairer.Pending()) > 0
+	}
+	s.Autostart = trayAutostartOn()
+	s.SetupDone = s.Tailnet.SignedIn && len(s.Devices) > 0
+	return s
+}
+
+// trayWork is the work behind the icon's requests, each part replaceable
+// in tests.
+type trayWork struct {
+	logger *slog.Logger
+	// revoke disconnects a paired device by its id.
+	revoke func(id string) error
+	// loginLink is the Tailscale sign-in link ("" when signed in already).
+	loginLink func(ctx context.Context) (string, error)
+	logout    func() error
+	autostart func(on bool) error
+	// updateWhy is why this agent cannot update itself ("" when it can).
+	updateWhy func() string
+	check     func(ctx context.Context) (update.Found, error)
+	start     func(version string) error
+	quit      func()
+}
+
+// errNoSuchDevice is a revoke of an id the agent has no device for.
+var errNoSuchDevice = errors.New("no paired device with that id")
+
+func (d *trayDeps) actions() trayWork {
+	return trayWork{
+		logger: d.logger,
+		revoke: func(id string) error {
+			if _, ok := d.store.Get(id); !ok {
+				return errNoSuchDevice
+			}
+			_, err := d.store.Revoke(id)
+			return err
+		},
+		loginLink: d.loginLink,
+		logout:    func() error { return requestNode(d.dir, "logout") },
+		autostart: trayAutostart,
+		updateWhy: func() string {
+			cfg, err := config.Load(d.dir)
+			if err != nil {
+				return "off"
+			}
+			return updateWhy(cfg)
+		},
+		check: func(ctx context.Context) (update.Found, error) { return d.updater.checker.Check(ctx, true) },
+		start: func(v string) error { return d.updater.StartFromPC(v, d.work) },
+		quit:  d.quit,
+	}
+}
+
+// trayLoginWait is how long the icon's sign-in waits for the link.
+var trayLoginWait = 20 * time.Second
+
+// loginLink asks the node for its sign-in link, as `askorus-agent login`
+// does, and waits for it.
+func (d *trayDeps) loginLink(ctx context.Context) (string, error) {
+	st := d.watch.status()
+	if st.State == tsnode.StateRunning && st.Name != "" {
+		return "", nil
+	}
+	if st.LoginURL == "" {
+		if err := requestNode(d.dir, "login"); err != nil {
+			return "", err
+		}
+	}
+	for {
+		if u := d.watch.status().LoginURL; u != "" {
+			return u, nil
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+// act carries out r and tells the person how it went where they would not
+// see it otherwise.
+func (w trayWork) act(h *trayHost, r tray.Request) {
+	var err error
+	switch r.Do {
+	case tray.DoRevoke:
+		if err = w.revoke(r.Arg); err != nil {
+			h.note(tray.NoteFailed, "")
+		}
+	case tray.DoTailscaleLogin:
+		ctx, cancel := context.WithTimeout(context.Background(), trayLoginWait)
+		var link string
+		link, err = w.loginLink(ctx)
+		cancel()
+		switch {
+		case link != "":
+			h.tell(tray.ToIcon{Type: tray.TypeOpenURL, URL: link})
+		case err != nil:
+			h.note(tray.NoteNoLoginLink, "")
+		}
+	case tray.DoTailscaleLogout:
+		if err = w.logout(); err != nil {
+			h.note(tray.NoteFailed, "")
+		}
+	case tray.DoAutostart:
+		if err = w.autostart(r.Arg == "on"); err != nil {
+			h.note(tray.NoteAutostartFailed, "")
+		}
+	case tray.DoUpdateCheck:
+		if why := w.updateWhy(); why != "" {
+			err = errors.New("cannot update itself: " + why)
+			h.note(tray.NoteUpdateOff, "")
+			break
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		var f update.Found
+		f, err = w.check(ctx)
+		cancel()
+		switch {
+		case err != nil:
+			h.note(tray.NoteCheckFailed, "")
+		case f.Newer:
+			h.note(tray.NoteNewer, f.Latest)
+		default:
+			h.note(tray.NoteUpToDate, f.Current)
+		}
+	case tray.DoUpdateStart:
+		err = w.start(r.Arg)
+		switch {
+		case err == nil, errors.Is(err, api.ErrUpdateRunning):
+		case errors.Is(err, api.ErrUpdateChanged):
+			h.note(tray.NoteUpdateChanged, "")
+		case errors.Is(err, api.ErrUpdateFailedRecently):
+			h.note(tray.NoteUpdateFailedRecently, "")
+		case errors.Is(err, api.ErrUpdateOff):
+			h.note(tray.NoteUpdateOff, "")
+		default:
+			h.note(tray.NoteUpdateRefused, "")
+		}
+	case tray.DoQuit:
+		w.quit()
+	default:
+		// ai-login comes with the setup window's AI step (PR-6).
+		err = errTrayRefused
+	}
+	trayLog(w.logger, r, err)
+}
