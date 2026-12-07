@@ -61,6 +61,8 @@ func TestDecodeRequestStrict(t *testing.T) {
 		`{"do":"quit"}{"do":"quit"}`,
 		`{"do":"quit"`,
 		`{"do":"revoke","arg":"a1b2"} {"do":"quit"}`,
+		// R-202: a stray end of an array or object after the object.
+		`{"do":"quit"}]`, `{"do":"quit"}}`, `{"do":"quit"} ]`, `{"do":"quit"}x`, `{"do":"quit"}1`,
 	} {
 		if _, err := DecodeRequest([]byte(line)); err == nil {
 			t.Errorf("took %q", line)
@@ -71,6 +73,9 @@ func TestDecodeRequestStrict(t *testing.T) {
 	}
 	if r, err := DecodeRequest([]byte("{\"do\":\"quit\"}\r\n")); err != nil || r.Do != DoQuit {
 		t.Errorf("a line ending in CRLF: %+v %v", r, err)
+	}
+	if r, err := DecodeRequest([]byte("{\"do\":\"quit\"} \t")); err != nil || r.Do != DoQuit {
+		t.Errorf("spaces after the object: %+v %v", r, err)
 	}
 }
 
@@ -110,6 +115,15 @@ func TestToIconRoundTrip(t *testing.T) {
 	}
 	if _, err := DecodeToIcon([]byte(`{"type":"state","state":{"lang":"ko","tailnet":{},"update":{"current":"0.7.0"},"now":"2026-12-07T12:00:00Z","nope":1}}`)); err == nil {
 		t.Error("took an unknown field in a snapshot")
+	}
+	// R-202: a stray end of an array or object after the object.
+	for _, tail := range []string{`]`, `}`, ` ]`, `{"type":"show-setup"}`, `x`} {
+		if _, err := DecodeToIcon([]byte(`{"type":"show-setup"}` + tail)); err == nil {
+			t.Errorf("took a message followed by %q", tail)
+		}
+	}
+	if m, err := DecodeToIcon([]byte("{\"type\":\"show-setup\"} \r\n")); err != nil || m.Type != TypeShowSetup {
+		t.Errorf("a space and CRLF after the object: %+v %v", m, err)
 	}
 }
 

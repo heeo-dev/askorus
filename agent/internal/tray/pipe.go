@@ -195,8 +195,12 @@ func decode(b []byte, max int, v any) error {
 	if err := d.Decode(v); err != nil {
 		return err
 	}
-	if d.More() {
-		return errors.New("more than one object on a line")
+	// Only the end of the line may follow. Decoder.More looks for the end
+	// of an array or object, not of the input, so it would take a stray
+	// ] or } after the object (R-202).
+	var rest json.RawMessage
+	if err := d.Decode(&rest); err != io.EOF {
+		return errors.New("something after the object on a line")
 	}
 	return nil
 }

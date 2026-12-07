@@ -110,3 +110,33 @@ func TestAsideNames(t *testing.T) {
 		t.Fatalf("Aside = %q", list)
 	}
 }
+
+// R-203: Aside and the clean-up after a good swap find the programs put
+// aside in a folder whose path has [ and ] (a glob found none of them).
+func TestAsideInAFolderWithBrackets(t *testing.T) {
+	for _, goos := range []string{"windows", "linux"} {
+		t.Run(goos, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "Askorus [x]")
+			if err := os.MkdirAll(filepath.Join(dir, "askorus-agent.prev-dir"+ext(goos)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			exe := filepath.Join(dir, "askorus-agent"+ext(goos))
+			old := filepath.Join(dir, "askorus-agent.prev-20261207T000000.000000000"+ext(goos))
+			for _, f := range []string{exe, old, filepath.Join(dir, "askorus-agent.prev-"+ext(goos))} {
+				if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if list := Aside(exe, goos); len(list) != 1 || list[0] != old {
+				t.Fatalf("Aside = %q, want only %q", list, old)
+			}
+			removeAside(exe, goos)
+			if _, err := os.Stat(old); !os.IsNotExist(err) {
+				t.Fatalf("the program put aside is still there: %v", err)
+			}
+			if list := Aside(exe, goos); len(list) != 0 {
+				t.Fatalf("after the clean-up Aside = %q", list)
+			}
+		})
+	}
+}

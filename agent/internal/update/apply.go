@@ -300,11 +300,26 @@ func Swap(exe, staged, goos string) (prev string, err error) {
 var asideNow = time.Now
 
 // Aside lists the programs Swap put aside next to exe (askorus-agent.prev-<time>).
+// It reads the folder and checks only the names: a glob would read a [ in
+// the folder's path as a pattern and find nothing (R-203).
 func Aside(exe, goos string) []string {
-	pattern := filepath.Join(filepath.Dir(exe), "askorus-agent.prev-*"+ext(goos))
-	found, _ := filepath.Glob(pattern)
+	dir := filepath.Dir(exe)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var found []string
+	for _, e := range entries {
+		n := e.Name()
+		if e.IsDir() || !strings.HasPrefix(n, asidePrefix) || !strings.HasSuffix(n, ext(goos)) || len(n) <= len(asidePrefix)+len(ext(goos)) {
+			continue
+		}
+		found = append(found, filepath.Join(dir, n))
+	}
 	return found
 }
+
+const asidePrefix = "askorus-agent.prev-"
 
 // removeAside removes the programs put aside that no process runs from
 // any more; the others stay for the next time.
