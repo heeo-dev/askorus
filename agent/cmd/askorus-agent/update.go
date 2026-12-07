@@ -222,7 +222,7 @@ func updateNowCmd(dir string, cfg config.Config, out io.Writer) error {
 		oldPID = readPID(dir)
 	}
 	started := updateNow()
-	if err := handOver(dir, cfg, exe, f, oldPID, running); err != nil {
+	if err := handOver(dir, cfg, exe, f, oldPID, running, update.ByPC); err != nil {
 		return err
 	}
 	if running {
@@ -247,8 +247,10 @@ func updateNowCmd(dir string, cfg config.Config, out io.Writer) error {
 // signalStop, the agent itself by its own shutdown). It holds the update
 // lock (R-136) and hands it to the new program, and returns only once the
 // new program says it is there to take over (R-135): otherwise the old
-// program is put back and the old agent goes on.
-func handOver(dir string, cfg config.Config, exe string, f update.Found, oldPID int, start bool) error {
+// program is put back and the old agent goes on. by is who started it
+// (update.Progress.By); the records it writes carry it, and update-finish
+// takes it from there.
+func handOver(dir string, cfg config.Config, exe string, f update.Found, oldPID int, start bool, by string) error {
 	unlock, err := update.Lock(dir, os.Getpid(), updatePID)
 	if errors.Is(err, update.ErrBusy) {
 		return fail("another update of this agent is under way", "이 에이전트의 다른 업데이트가 진행 중입니다")
@@ -272,7 +274,7 @@ func handOver(dir string, cfg config.Config, exe string, f update.Found, oldPID 
 		return err
 	}
 	started := updateNow()
-	p := update.Progress{From: version, To: f.Latest, State: update.ProgressSwapped, At: started}
+	p := update.Progress{From: version, To: f.Latest, State: update.ProgressSwapped, At: started, By: by}
 	if err := update.WriteProgress(dir, p); err != nil {
 		_ = update.Restore(exe, prev, runtime.GOOS)
 		return err
@@ -287,10 +289,10 @@ func handOver(dir string, cfg config.Config, exe string, f update.Found, oldPID 
 	}
 	putBack := func(why string) error {
 		if rerr := update.Restore(exe, prev, runtime.GOOS); rerr != nil {
-			_ = update.WriteProgress(dir, update.Progress{From: version, To: f.Latest, State: update.ProgressFailed, Reason: why + "; putting the old agent back failed: " + rerr.Error(), At: updateNow()})
+			_ = update.WriteProgress(dir, update.Progress{From: version, To: f.Latest, State: update.ProgressFailed, Reason: why + "; putting the old agent back failed: " + rerr.Error(), At: updateNow(), By: by})
 			return fmt.Errorf("%s; and putting the old agent back failed: %v", why, rerr)
 		}
-		_ = update.WriteProgress(dir, update.Progress{From: version, To: f.Latest, State: update.ProgressNotTaken, Reason: why, At: updateNow()})
+		_ = update.WriteProgress(dir, update.Progress{From: version, To: f.Latest, State: update.ProgressNotTaken, Reason: why, At: updateNow(), By: by})
 		return errors.New(why)
 	}
 	helper, err := updateLaunch(exe, []string{updateFinishArg, strconv.Itoa(oldPID), version, f.Latest, startArg}, dir, filepath.Join(dir, "logs", "update.out"))
@@ -380,8 +382,14 @@ func updateFinishCmd(dir string, args []string) error {
 	// The lock is this program's once the old agent hands it over; it goes
 	// when the update has ended, however it ended.
 	defer update.ReleaseLock(dir, os.Getpid())
+	// Who started it comes from the old agent's record, not from an
+	// argument: an older agent starts this program with the four above.
+	by := ""
+	if p, ok := update.ReadProgress(dir); ok && p.From == from && p.To == to {
+		by = p.By
+	}
 	record := func(state, reason string) error {
-		return update.WriteProgress(dir, update.Progress{From: from, To: to, State: state, Reason: reason, At: updateNow()})
+		return update.WriteProgress(dir, update.Progress{From: from, To: to, State: state, Reason: reason, At: updateNow(), By: by})
 	}
 	// Out of the old agent's service first, or systemd ends this program
 	// with it (R-177). Without that nothing is taken over: the old agent

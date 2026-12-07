@@ -257,14 +257,25 @@ func Stage(ctx context.Context, src Source, f Found, goos, exe string) (string, 
 // Windows too. Where a hard link or that rename is refused (a FAT drive,
 // say), it falls back to two renames, the old one away and the new one
 // in; when the second fails the first is undone.
+//
+// A prev that a process still runs from cannot be removed on Windows (a
+// terminal's pair or setup started before the last update, #59): it is
+// renamed aside to askorus-agent.prev-<time> instead, which Windows allows
+// for a running program, and the update goes on. The next Swap that works
+// removes what was put aside and has ended since.
 func Swap(exe, staged, goos string) (prev string, err error) {
 	prev = Sibling(exe, goos, "prev")
-	if err := os.Remove(prev); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("the previous agent kept from before cannot be removed: %w", err)
+	if err := removeFile(prev); err != nil && !errors.Is(err, os.ErrNotExist) {
+		aside := Sibling(exe, goos, "prev-"+asideNow().UTC().Format("20060102T150405.000000000"))
+		if rerr := rename(prev, aside); rerr != nil {
+			return "", fmt.Errorf("the previous agent kept from before can be neither removed (%v) nor moved aside: %w", err, rerr)
+		}
+		swapStep("swap: prev moved aside")
 	}
 	if link(exe, prev) == nil {
 		swapStep("swap: prev linked")
 		if rename(staged, exe) == nil {
+			removeAside(exe, goos)
 			return prev, nil
 		}
 		if err := os.Remove(prev); err != nil {
@@ -281,8 +292,46 @@ func Swap(exe, staged, goos string) (prev string, err error) {
 		}
 		return "", err
 	}
+	removeAside(exe, goos)
 	return prev, nil
 }
+
+// asideNow names a prev put aside; tests fix it.
+var asideNow = time.Now
+
+// Aside lists the programs Swap put aside next to exe (askorus-agent.prev-<time>).
+// It reads the folder and checks only the names: a glob would read a [ in
+// the folder's path as a pattern and find nothing (R-203).
+func Aside(exe, goos string) []string {
+	dir := filepath.Dir(exe)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var found []string
+	for _, e := range entries {
+		n := e.Name()
+		if e.IsDir() || !strings.HasPrefix(n, asidePrefix) || !strings.HasSuffix(n, ext(goos)) || len(n) <= len(asidePrefix)+len(ext(goos)) {
+			continue
+		}
+		found = append(found, filepath.Join(dir, n))
+	}
+	return found
+}
+
+const asidePrefix = "askorus-agent.prev-"
+
+// removeAside removes the programs put aside that no process runs from
+// any more; the others stay for the next time.
+func removeAside(exe, goos string) {
+	for _, f := range Aside(exe, goos) {
+		_ = removeFile(f)
+	}
+}
+
+// removeFile is os.Remove; a test makes it fail as Windows does for a
+// program a process runs from.
+var removeFile = os.Remove
 
 // Restore puts prev back at exe and keeps the program that failed as
 // askorus-agent.failed, for a look later. As in Swap, a program stays at
@@ -460,7 +509,14 @@ type Progress struct {
 	State  string    `json:"state"` // ProgressSwapped, ProgressFinishing, ProgressDone, ProgressRolledBack, ProgressFailed, ProgressNotTaken
 	Reason string    `json:"reason,omitempty"`
 	At     time.Time `json:"at"`
+	// By is who started the update: a paired phone's device id, or ByPC
+	// for the person at the PC (the terminal, and the taskbar icon of #59).
+	// Empty in records written before 0.7.0.
+	By string `json:"by,omitempty"`
 }
+
+// ByPC is Progress.By for an update started on the PC itself.
+const ByPC = "pc"
 
 // The states of Progress.
 const (

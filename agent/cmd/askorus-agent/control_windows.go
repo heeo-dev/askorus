@@ -83,13 +83,23 @@ func startDetached(exe string, args []string, dir, logFile string) (int, error) 
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), detachedEnv+"=1")
 	cmd.Stdout, cmd.Stderr = out, out
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow | createNewProcessGroup}
+	cmd.SysProcAttr = detachedAttr()
 	if err := cmd.Start(); err != nil {
 		return 0, err
 	}
 	pid := cmd.Process.Pid
 	cmd.Process.Release()
 	return pid, nil
+}
+
+// detachedAttr starts a program with no console window of its own, in its
+// own process group (so a Ctrl+C in the terminal that ran start does not
+// reach it). It does not ask for a hidden window (HideWindow): with no
+// console there is no window to hide, and the flag also makes the
+// program's first ShowWindow do nothing: a window the agent shows itself
+// would not appear the first time (seen in the #59 probe).
+func detachedAttr() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{CreationFlags: createNoWindow | createNewProcessGroup}
 }
 
 // Autostart at logon for this user only, with normal rights: the Run key
