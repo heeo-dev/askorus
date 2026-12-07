@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -210,10 +211,14 @@ func (ic *Icon) nid(flags uint32) *notifyIconData {
 }
 
 // add puts the icon in the notification area. Explorer may not be there
-// yet (just after logon): then it tries again every half second.
+// yet (just after logon): then it tries again every half second. A busy
+// Explorer can time the add out and still add the icon; then every later
+// add fails on the same id, so a failed add tries a modify too, and the
+// icon is there when that works (R-210).
 func (ic *Icon) add() {
 	n := ic.nid(nifMessage | nifIcon | nifTip | nifShowTip)
-	if shell("Shell_NotifyIconW", nimAdd, uintptr(unsafe.Pointer(n))) == 0 {
+	if shell("Shell_NotifyIconW", nimAdd, uintptr(unsafe.Pointer(n))) == 0 &&
+		shell("Shell_NotifyIconW", nimModify, uintptr(unsafe.Pointer(n))) == 0 {
 		ic.added = false
 		user("SetTimer", ic.hwnd, timerRetry, 500, 0)
 		return
@@ -341,6 +346,11 @@ func (ic *Icon) menu(x, y int) {
 	}
 }
 
+// menuText is a label as a Win32 menu shows it as written: & there marks
+// the next letter as the item's key, so a phone named "A&B" doubles it
+// (R-209).
+func menuText(label string) string { return strings.ReplaceAll(label, "&", "&&") }
+
 // buildMenu makes the Win32 menu of items, numbering the ones that can be
 // chosen into ids.
 func buildMenu(items []tray.Item, ids map[uintptr]tray.Item, next *uintptr) uintptr {
@@ -366,7 +376,7 @@ func buildMenu(items []tray.Item, ids map[uintptr]tray.Item, next *uintptr) uint
 			*next++
 			ids[id] = it
 		}
-		label := utf16p(it.Label)
+		label := utf16p(menuText(it.Label))
 		user("AppendMenuW", hm, flags, id, uintptr(unsafe.Pointer(label)))
 	}
 	return hm

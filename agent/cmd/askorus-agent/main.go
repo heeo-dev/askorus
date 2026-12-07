@@ -546,8 +546,8 @@ func serve(dir string, args []string) error {
 	logger.Info("stopping")
 	// The icon goes first: it shows nothing true once the agent stops.
 	stopTray()
-	if icon != nil {
-		icon.wait()
+	if icon != nil && !icon.waitUpTo(3*trayStopWait) {
+		logger.Warn("tray: the icon did not stop in time; the agent stops without it")
 	}
 	bound.begin(0)
 	stopHTTP(srv, requestsWait, logger)

@@ -10,8 +10,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/heeo-dev/askorus/agent/internal/tray"
+	"golang.org/x/sys/windows"
 )
 
 // None of these show a window or an icon, except TestRealIcon, which runs
@@ -194,4 +196,31 @@ func TestRealIcon(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the icon did not end with its pipe")
 	}
+}
+
+func TestMenuAmpersand(t *testing.T) {
+	// R-209: a phone named "A&B" shows as written, not as "AB" with B underlined.
+	if got := menuText("Disconnect A&B…"); got != "Disconnect A&&B…" {
+		t.Fatalf("%q", got)
+	}
+	s := tray.Snapshot{Lang: tray.LangEn, Devices: []tray.Device{{ID: "d1", Name: "A&B"}}, Now: time.Now()}
+	items := tray.Menu(s)
+	ids := map[uintptr]tray.Item{}
+	next := uintptr(1)
+	hm := buildMenu(items, ids, &next)
+	defer user("DestroyMenu", hm)
+	for pos, it := range items {
+		if len(it.Children) == 0 || it.Children[0].Request == nil || it.Children[0].Request.Do != tray.DoRevoke {
+			continue
+		}
+		sub := user("GetSubMenu", hm, uintptr(pos))
+		var buf [128]uint16
+		const mfByPosition = 0x400
+		n := user("GetMenuStringW", sub, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), mfByPosition)
+		if got := windows.UTF16ToString(buf[:n]); got != "Disconnect A&&B…" {
+			t.Fatalf("menu text %q", got)
+		}
+		return
+	}
+	t.Fatal("no devices menu")
 }

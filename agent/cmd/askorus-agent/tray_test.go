@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -89,7 +90,7 @@ type hostRig struct {
 	cancel  context.CancelFunc
 }
 
-func newHostRig(t *testing.T, noScreen bool) *hostRig {
+func newHostRig(t *testing.T, noScreen bool, setup ...func(*trayHost)) *hostRig {
 	t.Helper()
 	fastTray(t)
 	r := &hostRig{spawned: make(chan *fakeChild, 16), acts: make(chan tray.Request, 8)}
@@ -108,6 +109,9 @@ func newHostRig(t *testing.T, noScreen bool) *hostRig {
 	}
 	r.h.snapshot = func() tray.Snapshot { return r.snap.Load().(tray.Snapshot) }
 	r.h.act = func(_ *trayHost, q tray.Request) { r.acts <- q }
+	for _, f := range setup {
+		f(r.h)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
 	go r.h.run(ctx)
@@ -555,5 +559,216 @@ func TestTrayAutostartLeavesTheRunValueOfATestAgent(t *testing.T) {
 	t.Setenv("ASKORUS_AGENT_DIR", "")
 	if err := trayAutostartBlocked(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// pipeChild is a procChild over pipes in memory: the test plays the icon
+// process, which may read or not.
+type pipeChild struct {
+	c      *procChild
+	inR    *io.PipeReader // what the icon reads
+	outW   *io.PipeWriter // what the icon writes
+	errW   *io.PipeWriter
+	killed chan struct{}
+	exit   chan int
+	kOnce  sync.Once
+	eOnce  sync.Once
+}
+
+func newPipeChild(t *testing.T, writeLimit, stopWait time.Duration) *pipeChild {
+	t.Helper()
+	wl, sw := trayWriteLimit, trayStopWait
+	trayWriteLimit, trayStopWait = writeLimit, stopWait
+	t.Cleanup(func() { trayWriteLimit, trayStopWait = wl, sw })
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	errR, errW := io.Pipe()
+	p := &pipeChild{inR: inR, outW: outW, errW: errW, killed: make(chan struct{}), exit: make(chan int, 1)}
+	kill := func() { p.kOnce.Do(func() { close(p.killed); p.end(1) }) }
+	p.c = newProcChild(42, inW, outR, errR, kill, func() int { return <-p.exit }, quietLogger())
+	t.Cleanup(func() { p.end(0) })
+	return p
+}
+
+// end is the process's end: its pipes close.
+func (p *pipeChild) end(code int) {
+	p.eOnce.Do(func() {
+		p.inR.CloseWithError(io.ErrClosedPipe)
+		p.outW.Close()
+		p.errW.Close()
+		p.exit <- code
+	})
+}
+
+func within(t *testing.T, d time.Duration, what string, ch <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(d):
+		t.Fatalf("%s: not within %v", what, d)
+	}
+}
+
+func TestTrayChildThatDoesNotReadIsEnded(t *testing.T) {
+	// R-206: an icon that lives but does not read never holds the agent.
+	p := newPipeChild(t, 100*time.Millisecond, time.Hour)
+	start := time.Now()
+	full := 0
+	for range 200 {
+		if errors.Is(p.c.Send([]byte(`{"type":"state"}`+"\n")), errTrayFull) {
+			full++
+		}
+	}
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Fatalf("Send waited %v on an icon that does not read", d)
+	}
+	if full == 0 {
+		t.Fatal("no line was dropped though the icon reads nothing")
+	}
+	within(t, 2*time.Second, "a line not taken in time ends the icon", p.killed)
+	within(t, 2*time.Second, "the ended icon is done", p.c.Done())
+}
+
+func TestTrayChildStopsWhenItDoesNotRead(t *testing.T) {
+	p := newPipeChild(t, time.Hour, 100*time.Millisecond)
+	_ = p.c.Send([]byte("x\n")) // the writer now waits on the icon for good
+	stopped := make(chan struct{})
+	go func() { p.c.Stop(); close(stopped) }()
+	within(t, time.Second, "Stop of an icon that does not read", stopped)
+	within(t, time.Second, "it was ended", p.killed)
+}
+
+func TestTrayChildLinesNobodyTakes(t *testing.T) {
+	// R-208: lines the agent no longer takes do not hold the icon's end.
+	p := newPipeChild(t, time.Hour, 2*time.Second)
+	wrote := make(chan struct{})
+	go func() {
+		for range 30 {
+			if _, err := p.outW.Write([]byte(`{"do":"quit"}` + "\n")); err != nil {
+				break
+			}
+		}
+		close(wrote)
+	}()
+	go func() { // the icon: it ends when its input does
+		_, _ = io.Copy(io.Discard, p.inR)
+		<-wrote
+		p.end(0)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	start := time.Now()
+	p.c.Stop()
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("Stop took %v", d)
+	}
+	select {
+	case <-p.killed:
+		t.Fatal("the icon was killed though it ended by itself")
+	default:
+	}
+	within(t, time.Second, "the icon could write all its lines", wrote)
+}
+
+func TestTrayChildReadsAllBeforeTheEnd(t *testing.T) {
+	// R-208: the process's end is taken only after its output is read, so
+	// its last lines are not lost.
+	p := newPipeChild(t, time.Hour, time.Second)
+	go func() {
+		for i := range 3 {
+			_, _ = p.outW.Write([]byte(fmt.Sprintf(`{"do":"update-start","arg":"1.0.%d"}`, i) + "\n"))
+		}
+		p.end(trayExitNoScreen)
+	}()
+	var got int
+	for range p.c.Lines() {
+		got++
+	}
+	within(t, time.Second, "done", p.c.Done())
+	if got != 3 {
+		t.Fatalf("%d lines, want 3", got)
+	}
+	if !p.c.NoScreen() {
+		t.Fatal("exit code 3 is not no screen")
+	}
+}
+
+func TestTrayHostOneRequestOfAKind(t *testing.T) {
+	// R-207.
+	gate := make(chan struct{})
+	calls := make(chan tray.Request, 16)
+	var now atomic.Int64
+	now.Store(time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC).UnixNano())
+	r := newHostRig(t, false, func(h *trayHost) {
+		h.act = func(_ *trayHost, q tray.Request) {
+			calls <- q
+			<-gate
+		}
+		h.now = func() time.Time { return time.Unix(0, now.Load()) }
+	})
+	c := r.next(t)
+	c.state(t)
+	got := func(d time.Duration) []string {
+		t.Helper()
+		var out []string
+		deadline := time.After(d)
+		for {
+			select {
+			case q := <-calls:
+				out = append(out, q.Do+" "+q.Arg)
+			case <-deadline:
+				return out
+			}
+		}
+	}
+	for _, l := range []string{`{"do":"update-start","arg":"1.0.1"}`, `{"do":"update-start","arg":"1.0.1"}`, `{"do":"autostart","arg":"on"}`, `{"do":"autostart","arg":"off"}`} {
+		c.lines <- []byte(l + "\n")
+	}
+	g := got(200 * time.Millisecond)
+	if len(g) != 2 || !slicesHas(g, "update-start 1.0.1") || !slicesHas(g, "autostart on") {
+		t.Fatalf("carried out %v, want one update-start and autostart on", g)
+	}
+	close(gate)
+	time.Sleep(50 * time.Millisecond)
+	c.lines <- []byte(`{"do":"autostart","arg":"off"}` + "\n")
+	if g := got(200 * time.Millisecond); len(g) != 1 || g[0] != "autostart off" {
+		t.Fatalf("after the first ended: %v", g)
+	}
+	// Update checks: not again within trayCheckGap.
+	c.lines <- []byte(`{"do":"update-check"}` + "\n")
+	if g := got(200 * time.Millisecond); len(g) != 1 {
+		t.Fatalf("first check: %v", g)
+	}
+	c.lines <- []byte(`{"do":"update-check"}` + "\n")
+	if g := got(200 * time.Millisecond); len(g) != 0 {
+		t.Fatalf("a second check right away was carried out: %v", g)
+	}
+	now.Add(int64(trayCheckGap + time.Second))
+	c.lines <- []byte(`{"do":"update-check"}` + "\n")
+	if g := got(200 * time.Millisecond); len(g) != 1 {
+		t.Fatalf("a check after the gap: %v", g)
+	}
+}
+
+func slicesHas(s []string, v string) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func TestTrayHostWaitUpTo(t *testing.T) {
+	// R-206: serve waits for its icon only so long.
+	h := newTrayHost(t.TempDir(), quietLogger())
+	if h.waitUpTo(20 * time.Millisecond) {
+		t.Fatal("a host that never ran says it stopped")
+	}
+	h.wanted = func() bool { return false }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	go h.run(ctx)
+	if !h.waitUpTo(2 * time.Second) {
+		t.Fatal("the host did not stop")
 	}
 }

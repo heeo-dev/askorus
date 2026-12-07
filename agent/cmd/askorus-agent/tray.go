@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/heeo-dev/askorus/agent/internal/config"
@@ -99,11 +100,15 @@ type trayHost struct {
 	kick chan struct{}
 	out  chan tray.ToIcon
 	done chan struct{}
+
+	mu        sync.Mutex
+	busy      map[string]bool // requests being carried out, by Do
+	lastCheck time.Time       // when the last update-check was taken
 }
 
 func newTrayHost(dir string, logger *slog.Logger) *trayHost {
 	return &trayHost{dir: dir, logger: logger, now: time.Now,
-		kick: make(chan struct{}, 1), out: make(chan tray.ToIcon, 8), done: make(chan struct{})}
+		kick: make(chan struct{}, 1), out: make(chan tray.ToIcon, 8), done: make(chan struct{}), busy: map[string]bool{}}
 }
 
 // refresh sends the snapshot soon (after a request changed something).
@@ -207,8 +212,13 @@ func (h *trayHost) run(ctx context.Context) {
 				h.logger.Warn("tray: request refused", "err", err.Error())
 				continue
 			}
+			if why := h.take(r); why != "" {
+				h.logger.Info("tray: request dropped", "do", r.Do, "why", why)
+				continue
+			}
 			h.logger.Info("tray: request", "do", r.Do)
 			go func() {
+				defer h.release(r)
 				h.act(h, r)
 				h.refresh()
 			}()
@@ -249,6 +259,47 @@ func (h *trayHost) run(ctx context.Context) {
 // wait waits for run to have stopped the icon.
 func (h *trayHost) wait() { <-h.done }
 
+// waitUpTo waits for run to have stopped the icon, but not longer than d:
+// the agent ends whatever its icon does (R-206).
+func (h *trayHost) waitUpTo(d time.Duration) bool {
+	select {
+	case <-h.done:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
+// trayCheckGap is the least time between two update-checks from the icon:
+// each asks GitHub now (R-207).
+var trayCheckGap = 10 * time.Second
+
+// take says why r is not carried out now ("" when it is): one request of a
+// kind at a time, so a broken icon cannot start the same work over and over
+// and Start at sign-in on and off never race (R-207).
+func (h *trayHost) take(r tray.Request) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.busy[r.Do] {
+		return "the same request is under way"
+	}
+	if r.Do == tray.DoUpdateCheck {
+		now := h.now()
+		if !h.lastCheck.IsZero() && now.Sub(h.lastCheck) >= 0 && now.Sub(h.lastCheck) < trayCheckGap {
+			return "checked a moment ago"
+		}
+		h.lastCheck = now
+	}
+	h.busy[r.Do] = true
+	return ""
+}
+
+func (h *trayHost) release(r tray.Request) {
+	h.mu.Lock()
+	delete(h.busy, r.Do)
+	h.mu.Unlock()
+}
+
 // trayStopped is when serve gave the icon up, if it has.
 func trayStopped(dir string) (time.Time, bool) {
 	b, err := os.ReadFile(filepath.Join(dir, trayStoppedFile))
@@ -259,13 +310,31 @@ func trayStopped(dir string) (time.Time, bool) {
 	return t, err == nil
 }
 
+// The icon process's pipes (R-206, R-208). An icon that is alive but does
+// not read never holds serve up: lines to it wait in a short queue and are
+// dropped when it is full, a line it does not take within trayWriteLimit
+// ends it, and Stop ends it after trayStopWait at the latest.
+var (
+	trayWriteLimit = 5 * time.Second
+	trayStopWait   = 3 * time.Second
+)
+
+// trayQueue is how many lines wait for the icon.
+const trayQueue = 16
+
+// errTrayFull is a line dropped because the icon has not taken the ones
+// before it.
+var errTrayFull = errors.New("the icon takes no lines")
+
 // procChild is a trayChild that is a real process.
 type procChild struct {
-	cmd   *exec.Cmd
-	in    io.WriteCloser
-	mu    sync.Mutex
+	pid   int
+	queue chan []byte
 	lines chan []byte
-	done  chan struct{}
+	quit  chan struct{} // closed by Stop
+	done  chan struct{} // closed once the process has ended and its pipes are read
+	kill  func()
+	code  atomic.Int32 // the exit code, once done
 	once  sync.Once
 }
 
@@ -296,8 +365,27 @@ func startTrayProcess(logger *slog.Logger, headless bool) (trayChild, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	c := &procChild{cmd: cmd, in: in, lines: make(chan []byte, 8), done: make(chan struct{})}
+	wait := func() int {
+		_ = cmd.Wait()
+		if cmd.ProcessState == nil {
+			return -1
+		}
+		return cmd.ProcessState.ExitCode()
+	}
+	return newProcChild(cmd.Process.Pid, in, out, errOut, func() { _ = cmd.Process.Kill() }, wait, logger), nil
+}
+
+// newProcChild runs the pipes of a started icon process. wait waits for
+// the process's end and gives its exit code; it is called only once both
+// outputs are read to their end, as os/exec asks.
+func newProcChild(pid int, in io.WriteCloser, out, errOut io.Reader, kill func(), wait func() int, logger *slog.Logger) *procChild {
+	c := &procChild{pid: pid, queue: make(chan []byte, trayQueue), lines: make(chan []byte, 8),
+		quit: make(chan struct{}), done: make(chan struct{}), kill: kill}
+	var readers sync.WaitGroup
+	readers.Add(2)
+	go c.write(in)
 	go func() {
+		defer readers.Done()
 		defer close(c.lines)
 		lr := tray.NewLineReader(out, tray.MaxRequestLine)
 		for {
@@ -305,55 +393,104 @@ func startTrayProcess(logger *slog.Logger, headless bool) (trayChild, error) {
 			if err != nil {
 				return
 			}
-			c.lines <- append([]byte(nil), line...)
+			select {
+			case c.lines <- append([]byte(nil), line...):
+			case <-c.quit:
+				// No one takes them any more: read on to the end, so the
+				// icon is never stuck on a full pipe while it ends.
+				_, _ = io.Copy(io.Discard, out)
+				return
+			}
 		}
 	}()
 	go func() {
+		defer readers.Done()
 		// What the icon says about itself goes to the agent's log, cut
 		// short: it never holds a link or an account.
 		lr := tray.NewLineReader(errOut, 4096)
 		for {
 			line, err := lr.Next()
 			if err != nil {
+				_, _ = io.Copy(io.Discard, errOut)
 				return
 			}
 			logger.Warn("tray: the icon says", "line", short(string(line), 200))
 		}
 	}()
 	go func() {
-		_ = cmd.Wait()
+		readers.Wait()
+		c.code.Store(int32(wait()))
 		close(c.done)
 	}()
-	return c, nil
+	return c
 }
 
+// write is the only writer of the icon's input. It closes the input when
+// the icon is to stop (the icon then ends by itself), and ends an icon that
+// does not take a line in time.
+func (c *procChild) write(in io.WriteCloser) {
+	defer in.Close()
+	for {
+		select {
+		case <-c.quit:
+			return
+		case <-c.done:
+			return
+		case line := <-c.queue:
+			t := time.AfterFunc(trayWriteLimit, c.kill)
+			_, err := in.Write(line)
+			t.Stop()
+			if err != nil {
+				return
+			}
+		}
+	}
+}
+
+// Send never waits: a line that does not fit in the queue is dropped (the
+// next snapshot says it all again).
 func (c *procChild) Send(line []byte) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	_, err := c.in.Write(line)
-	return err
+	select {
+	case <-c.done:
+		return io.ErrClosedPipe
+	default:
+	}
+	select {
+	case c.queue <- append([]byte(nil), line...):
+		return nil
+	default:
+		return errTrayFull
+	}
 }
 
 func (c *procChild) Lines() <-chan []byte  { return c.lines }
 func (c *procChild) Done() <-chan struct{} { return c.done }
-func (c *procChild) PID() int              { return c.cmd.Process.Pid }
+func (c *procChild) PID() int              { return c.pid }
 
 func (c *procChild) NoScreen() bool {
-	return c.cmd.ProcessState != nil && c.cmd.ProcessState.ExitCode() == trayExitNoScreen
+	select {
+	case <-c.done:
+		return c.code.Load() == trayExitNoScreen
+	default:
+		return false
+	}
 }
 
+// Stop closes the icon's input and waits for it to end; one that does not
+// end in time is ended. It returns within twice trayStopWait whatever the
+// icon does.
 func (c *procChild) Stop() {
-	c.once.Do(func() {
-		c.mu.Lock()
-		c.in.Close()
-		c.mu.Unlock()
-		select {
-		case <-c.done:
-		case <-time.After(3 * time.Second):
-			_ = c.cmd.Process.Kill()
-			<-c.done
-		}
-	})
+	c.once.Do(func() { close(c.quit) })
+	select {
+	case <-c.done:
+		return
+	case <-time.After(trayStopWait):
+	}
+	c.kill()
+	select {
+	case <-c.done:
+	case <-time.After(trayStopWait):
+	}
 }
 
 // trayCmd is `askorus-agent tray on | off | status`.
