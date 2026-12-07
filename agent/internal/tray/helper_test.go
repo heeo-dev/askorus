@@ -3,6 +3,7 @@ package tray
 import (
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -270,7 +271,7 @@ func TestLayoutHelper(t *testing.T) {
 					v := Helper(s)
 					sc := dpi * text / 100
 					m := fakeMeasure(7*sc/96, 17*sc/96)
-					l := LayoutHelper(v, m, dpi)
+					l := LayoutHelper(v, m, dpi, 0)
 					name := fmt.Sprintf("%s %d dpi %d%% many=%v", lang, dpi, text, many)
 					checkLayout(t, name, l, m)
 					if l.W < HelperWidth*dpi/96 {
@@ -296,8 +297,8 @@ func TestLayoutHelper(t *testing.T) {
 func TestLayoutGrowsWithText(t *testing.T) {
 	s := helperSnap(LangKo)
 	v := Helper(s)
-	small := LayoutHelper(v, fakeMeasure(7, 17), 96)
-	big := LayoutHelper(v, fakeMeasure(16, 38), 96)
+	small := LayoutHelper(v, fakeMeasure(7, 17), 96, 0)
+	big := LayoutHelper(v, fakeMeasure(16, 38), 96, 0)
 	if big.H <= small.H || big.W < small.W {
 		t.Fatalf("small %dx%d, big %dx%d", small.W, small.H, big.W, big.H)
 	}
@@ -305,5 +306,98 @@ func TestLayoutGrowsWithText(t *testing.T) {
 		if c.Kind == KindText && utf8.RuneCountInString(c.Text) > 0 && c.H < 38 {
 			t.Fatalf("%s is %d high", c.Name, c.H)
 		}
+	}
+}
+
+// The window lists at most HelperMaxDevices phones and says how many more
+// there are; on a short screen it lists fewer so that it fits (#86 review).
+func TestLayoutManyDevicesFitsTheScreen(t *testing.T) {
+	for _, lang := range []string{LangKo, LangEn} {
+		s := helperSnap(lang)
+		for i := range 12 {
+			s.Devices = append(s.Devices, Device{ID: fmt.Sprintf("%x", i+10), Name: fmt.Sprintf("Phone %d", i)})
+		}
+		v := Helper(s)
+		if len(v.Devices) != HelperMaxDevices || v.More != 12-HelperMaxDevices {
+			t.Fatalf("%s: %d listed, %d more", lang, len(v.Devices), v.More)
+		}
+		// The listed buttons disconnect the listed phones, in order.
+		for i, d := range v.Devices {
+			if d.Button.Request.Arg != s.Devices[i].ID {
+				t.Fatalf("%s: device %d disconnects %q", lang, i, d.Button.Request.Arg)
+			}
+		}
+		m := fakeMeasure(7, 17)
+		full := LayoutHelper(v, m, 96, 0)
+		checkLayout(t, lang+" full", full, m)
+		more := func(l Layout) string {
+			for _, c := range l.Controls {
+				if c.Name == "devices:more" {
+					return c.Text
+				}
+			}
+			return ""
+		}
+		if got := more(full); got != v.MoreText(4) || !strings.Contains(got, "4") || !strings.Contains(got, "askorus-agent devices") {
+			t.Fatalf("%s: more line %q", lang, got)
+		}
+		// A screen too short for eight: fewer phones, the window fits, the
+		// line counts the rest, and Close is still there.
+		short := full.H - 60
+		l := LayoutHelper(v, m, 96, short)
+		checkLayout(t, lang+" short", l, m)
+		if l.H > short {
+			t.Fatalf("%s: %d high on a screen of %d", lang, l.H, short)
+		}
+		listed := 0
+		for _, c := range l.Controls {
+			if strings.HasPrefix(c.Name, "device:") && strings.HasSuffix(c.Name, ":button") {
+				listed++
+			}
+		}
+		if listed >= HelperMaxDevices || !strings.Contains(more(l), strconv.Itoa(12-listed)) {
+			t.Fatalf("%s: %d listed, more line %q", lang, listed, more(l))
+		}
+		if l.FocusIndex("close") < 0 || l.Controls[l.FocusIndex("close")].Name != "close" {
+			t.Fatalf("%s: no Close", lang)
+		}
+		// No limit is reached with a few phones: no more line.
+		few := helperSnap(lang)
+		few.Devices = s.Devices[:2]
+		if got := more(LayoutHelper(Helper(few), m, 96, 0)); got != "" {
+			t.Fatalf("%s: more line with two phones: %q", lang, got)
+		}
+	}
+}
+
+// The focus goes back to the button of the same name after a new state,
+// else to the first button (#86 review).
+func TestLayoutFocusIndex(t *testing.T) {
+	s := helperSnap(LangEn)
+	s.Devices = []Device{{ID: "a1", Name: "One"}, {ID: "b2", Name: "Two"}}
+	l := LayoutHelper(Helper(s), fakeMeasure(7, 17), 96, 0)
+	name := func(i int) string {
+		if i < 0 {
+			return ""
+		}
+		return l.Controls[i].Name
+	}
+	first := name(l.FocusIndex(""))
+	if first != "step:agent:button" {
+		t.Fatalf("first focus %q", first)
+	}
+	for _, n := range []string{"device:1:button", "close", "step:tailscale:button"} {
+		if got := name(l.FocusIndex(n)); got != n {
+			t.Fatalf("focus %q went to %q", n, got)
+		}
+	}
+	// A button that is gone, or a control that is not a button.
+	for _, n := range []string{"device:5:button", "step:phone:note"} {
+		if got := name(l.FocusIndex(n)); got != first {
+			t.Fatalf("focus %q went to %q", n, got)
+		}
+	}
+	if (Layout{}).FocusIndex("close") != -1 {
+		t.Fatal("focus in a layout with no button")
 	}
 }

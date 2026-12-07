@@ -56,8 +56,40 @@ type Layout struct {
 // DPI; larger text makes it wider.
 const HelperWidth = 560
 
-// LayoutHelper places v at dpi, measuring with m.
-func LayoutHelper(v HelperView, m Measure, dpi int) Layout {
+// LayoutHelper places v at dpi, measuring with m. When the window would be
+// taller than maxH (the screen's work area less the frame; 0: no limit),
+// it lists fewer devices and says how many more there are; it does not
+// scroll.
+func LayoutHelper(v HelperView, m Measure, dpi, maxH int) Layout {
+	l := layoutHelper(v, m, dpi, len(v.Devices))
+	for n := len(v.Devices) - 1; maxH > 0 && l.H > maxH && n >= 0; n-- {
+		l = layoutHelper(v, m, dpi, n)
+	}
+	return l
+}
+
+// FocusIndex is the control to give the focus to: the button named name,
+// else the first button; -1 when there is no button.
+func (l Layout) FocusIndex(name string) int {
+	first := -1
+	for i, c := range l.Controls {
+		if c.Kind != KindButton {
+			continue
+		}
+		if c.Name == name && name != "" {
+			return i
+		}
+		if first < 0 {
+			first = i
+		}
+	}
+	return first
+}
+
+// layoutHelper places v with only its first n devices.
+func layoutHelper(v HelperView, m Measure, dpi, n int) Layout {
+	more := v.More + len(v.Devices) - n
+	v.Devices = v.Devices[:n]
 	if dpi <= 0 {
 		dpi = 96
 	}
@@ -145,6 +177,12 @@ func LayoutHelper(v HelperView, m Measure, dpi int) Layout {
 		add(Control{Kind: KindText, Name: deviceName(i, "name"), Text: d.Name, Font: FontBody, X: nameX, Y: y + (row-nh)/2, W: nameW, H: nh})
 		add(Control{Kind: KindButton, Name: deviceName(i, "button"), Text: d.Button.Label, Font: FontBody, X: right, Y: y + (row-btnH)/2, W: colW, H: btnH, Action: action(d.Button)})
 		y += row + gap
+	}
+	if more > 0 {
+		t := v.MoreText(more)
+		_, h = m(t, FontBody, content)
+		add(Control{Kind: KindText, Name: "devices:more", Text: t, Font: FontBody, X: margin, Y: y, W: content, H: h})
+		y += h + gap
 	}
 
 	y += rowGap - gap

@@ -62,7 +62,10 @@ type HelperView struct {
 	DevicesTitle string         `json:"devicesTitle"`
 	NoDevices    string         `json:"noDevices,omitempty"` // shown when Devices is empty
 	Devices      []HelperDevice `json:"devices,omitempty"`
-	Close        string         `json:"close"`
+	// More is the number of paired devices not listed (HelperMaxDevices).
+	More  int    `json:"more,omitempty"`
+	Close string `json:"close"`
+	lang  string // for MoreText
 }
 
 // helperText is the setup window's strings in one language. Words follow
@@ -75,6 +78,17 @@ type helperText struct {
 	ai, aiReady, aiExpiring, aiNone                    string
 	phone, phoneNone, phoneSome, phoneAsks             string
 	devices, noDevices, disconnect, close              string
+	moreDevices                                        string
+}
+
+// HelperMaxDevices is the most devices the setup window lists; the rest
+// are a line that points at askorus-agent devices. The window does not
+// scroll.
+const HelperMaxDevices = 8
+
+// MoreText is the line for n devices not listed.
+func (v HelperView) MoreText(n int) string {
+	return fmt.Sprintf(helperTextFor(v.lang).moreDevices, n)
 }
 
 var helperTexts = map[string]helperText{
@@ -103,6 +117,7 @@ var helperTexts = map[string]helperText{
 		noDevices:         "짝 맺은 폰이 없습니다.",
 		disconnect:        "연결 끊기",
 		close:             "닫기",
+		moreDevices:       "외 %d대는 터미널에서 askorus-agent devices로 보고 끊을 수 있습니다.",
 	},
 	LangEn: {
 		title:             "Askorus setup",
@@ -129,6 +144,7 @@ var helperTexts = map[string]helperText{
 		noDevices:         "No phone is paired.",
 		disconnect:        "Disconnect",
 		close:             "Close",
+		moreDevices:       "%d more: see and disconnect them with askorus-agent devices in a terminal.",
 	},
 }
 
@@ -142,7 +158,7 @@ func helperTextFor(lang string) helperText {
 // Helper is the setup window for s.
 func Helper(s Snapshot) HelperView {
 	t := helperTextFor(s.Lang)
-	v := HelperView{Title: t.title, Intro: t.intro, DevicesTitle: t.devices, Close: t.close}
+	v := HelperView{Title: t.title, Intro: t.intro, DevicesTitle: t.devices, Close: t.close, lang: s.Lang}
 
 	agent := HelperStep{ID: StepAgent, Mark: MarkOK, Title: t.agent, Note: t.agentOn}
 	if !s.Autostart {
@@ -199,7 +215,11 @@ func Helper(s Snapshot) HelperView {
 	if len(s.Devices) == 0 {
 		v.NoDevices = t.noDevices
 	}
-	for _, d := range s.Devices {
+	for i, d := range s.Devices {
+		if i == HelperMaxDevices {
+			v.More = len(s.Devices) - i
+			break
+		}
 		v.Devices = append(v.Devices, HelperDevice{Name: d.Name,
 			Button: Item{Label: t.disconnect, Enabled: true, Request: &Request{Do: DoRevoke, Arg: d.ID}, Confirm: true}})
 	}

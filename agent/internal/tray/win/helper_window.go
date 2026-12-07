@@ -23,6 +23,7 @@ const helperClass = "AskorusSetupWindow"
 const helperFirstID = 1000
 
 const (
+	wmActivate        = 0x0006
 	wmClose           = 0x0010
 	wmSetFont         = 0x0030
 	wmSettingChange   = 0x001A
@@ -31,7 +32,10 @@ const (
 	wmDpiChanged      = 0x02E0
 	spiNonClientMetr  = 0x0029 // SPI_GETNONCLIENTMETRICS
 	spiSetNonClientMs = 0x002A // SPI_SETNONCLIENTMETRICS, in WM_SETTINGCHANGE
+	idOK              = 1
 	idCancel          = 2
+	waInactive        = 0
+	monitorNearest    = 2
 
 	wsOverlapped   = 0x00000000
 	wsCaption      = 0x00C00000
@@ -87,21 +91,16 @@ type nonClientMetrics struct {
 }
 
 // messageFonts are the system's message font at dpi, plain and bold. It
-// follows Windows' text size as well as the display scale.
+// follows Windows' text size as well as the display scale. The icon needs
+// Windows 10 1607 or later (SystemParametersInfoForDpi, GetDpiForWindow and
+// AdjustWindowRectExForDpi all came then; Go itself needs Windows 10), so
+// there is no older way here: should the call fail, Segoe UI 9 pt.
 func messageFonts(dpi int) (body, bold uintptr) {
 	var m nonClientMetrics
 	m.Size = uint32(unsafe.Sizeof(m))
 	if user("SystemParametersInfoForDpi", spiNonClientMetr, uintptr(m.Size), uintptr(unsafe.Pointer(&m)), 0, uintptr(dpi)) == 0 {
-		// Before Windows 10 1607: the font at the system's DPI, scaled.
-		if user("SystemParametersInfoW", spiNonClientMetr, uintptr(m.Size), uintptr(unsafe.Pointer(&m)), 0) == 0 {
-			m.MessageFont = logFont{Height: -12, Weight: 400}
-			copy(m.MessageFont.FaceName[:], []uint16{'S', 'e', 'g', 'o', 'e', ' ', 'U', 'I'})
-		}
-		sys := int32(user("GetDpiForSystem"))
-		if sys <= 0 {
-			sys = 96
-		}
-		m.MessageFont.Height = m.MessageFont.Height * int32(dpi) / sys
+		m.MessageFont = logFont{Height: int32(-12 * dpi / 96), Weight: 400}
+		copy(m.MessageFont.FaceName[:], []uint16{'S', 'e', 'g', 'o', 'e', ' ', 'U', 'I'})
 	}
 	lf := m.MessageFont
 	body = gdi("CreateFontIndirectW", uintptr(unsafe.Pointer(&lf)))
@@ -152,6 +151,55 @@ type helper struct {
 	key        string // the view it shows, to see a change
 	kids       []uintptr
 	marks      map[uintptr]string
+	// focus names the control that has, or last had, the focus, so a new
+	// state or DPI does not move it (tray.Layout.FocusIndex).
+	focus string
+}
+
+// monitorInfo is MONITORINFO.
+type monitorInfo struct {
+	Size          uint32
+	Monitor, Work rect
+	Flags         uint32
+}
+
+// focused is the name of the window's control that has the focus, or "".
+func (h *helper) focused() string {
+	f := user("GetFocus")
+	if f == 0 || user("IsChild", h.hwnd, f) == 0 {
+		return ""
+	}
+	i := int(user("GetDlgCtrlID", f)) - helperFirstID
+	if i < 0 || i >= len(h.layout.Controls) {
+		return ""
+	}
+	return h.layout.Controls[i].Name
+}
+
+// restoreFocus gives the focus back to the control h.focus names, or the
+// first button.
+func (h *helper) restoreFocus() {
+	if i := h.layout.FocusIndex(h.focus); i >= 0 {
+		if k := user("GetDlgItem", h.hwnd, uintptr(helperFirstID+i)); k != 0 {
+			user("SetFocus", k)
+		}
+	}
+}
+
+// click is a button's choice: id is the control's id. Enter comes as IDOK
+// with the focused control (IsDialogMessage outside a dialog box), so
+// Enter on a button is the same as a click.
+func (h *helper) click(id int) {
+	i := id - helperFirstID
+	if i < 0 || i >= len(h.layout.Controls) || h.layout.Controls[i].Kind != tray.KindButton {
+		return
+	}
+	switch a := h.layout.Controls[i].Action; {
+	case a == tray.ActionClose:
+		user("DestroyWindow", h.hwnd)
+	case a >= 0 && a < len(h.layout.Actions):
+		h.ic.chooseFrom(h.hwnd, h.layout.Actions[a])
+	}
 }
 
 // showHelper opens the setup window, or brings it to the front.
@@ -193,6 +241,9 @@ func helperKey(v tray.HelperView) string {
 
 // build makes the window's controls anew for the state and DPI.
 func (h *helper) build() {
+	if name := h.focused(); name != "" {
+		h.focus = name
+	}
 	for _, k := range h.kids {
 		user("DestroyWindow", k)
 	}
@@ -205,11 +256,24 @@ func (h *helper) build() {
 	h.body, h.bold = messageFonts(h.dpi)
 	v := tray.Helper(h.ic.snap)
 	h.key = helperKey(v)
+	// The window fits the screen's work area: fewer devices when it would
+	// not (the layout says how many more), never a scroll bar.
+	var mi monitorInfo
+	mi.Size = uint32(unsafe.Sizeof(mi))
+	work := rect{}
+	if user("GetMonitorInfoW", user("MonitorFromWindow", h.hwnd, monitorNearest), uintptr(unsafe.Pointer(&mi))) != 0 {
+		work = mi.Work
+	}
+	frame := rect{}
+	user("AdjustWindowRectExForDpi", uintptr(unsafe.Pointer(&frame)), helperStyle, 0, 0, uintptr(h.dpi))
+	maxH := 0
+	if work.B > work.T {
+		maxH = max(1, int(work.B-work.T)-int(frame.B-frame.T))
+	}
 	m, done := measurer(h.body, h.bold)
-	h.layout = tray.LayoutHelper(v, m, h.dpi)
+	h.layout = tray.LayoutHelper(v, m, h.dpi, maxH)
 	done()
 	user("SetWindowTextW", h.hwnd, uintptr(unsafe.Pointer(utf16p(v.Title))))
-	var first uintptr
 	for i, c := range h.layout.Controls {
 		class, style := "STATIC", uintptr(ssLeft|ssNoPrefix)
 		switch c.Kind {
@@ -232,16 +296,25 @@ func (h *helper) build() {
 		if c.Kind == tray.KindMark {
 			h.marks[k] = c.Mark
 		}
-		if c.Kind == tray.KindButton && first == 0 {
-			first = k
-		}
 	}
 	r := rect{R: int32(h.layout.W), B: int32(h.layout.H)}
 	user("AdjustWindowRectExForDpi", uintptr(unsafe.Pointer(&r)), helperStyle, 0, 0, uintptr(h.dpi))
-	user("SetWindowPos", h.hwnd, 0, 0, 0, uintptr(r.R-r.L), uintptr(r.B-r.T), swpNoMove|swpNoZOrder|swpNoActivate)
+	w, ht := r.R-r.L, r.B-r.T
+	// Where it is now, moved up or left so that it stays on the work area.
+	var at rect
+	user("GetWindowRect", h.hwnd, uintptr(unsafe.Pointer(&at)))
+	x, y := at.L, at.T
+	if work.B > work.T {
+		ht = min(ht, work.B-work.T)
+		x = max(work.L, min(x, work.R-w))
+		y = max(work.T, min(y, work.B-ht))
+	}
+	user("SetWindowPos", h.hwnd, 0, uintptr(x), uintptr(y), uintptr(w), uintptr(ht), swpNoZOrder|swpNoActivate)
 	user("InvalidateRect", h.hwnd, 0, 1)
-	if first != 0 {
-		user("SetFocus", first)
+	// The focus stays on the same button; while the window is not active
+	// WM_ACTIVATE gives it back.
+	if user("GetActiveWindow") == h.hwnd {
+		h.restoreFocus()
 	}
 }
 
@@ -281,16 +354,21 @@ func (ic *Icon) helperProc(hw, m, w, l uintptr) uintptr {
 		if w>>16 != 0 { // not a click
 			return 0
 		}
-		i := id - helperFirstID
-		if i < 0 || i >= len(h.layout.Controls) || h.layout.Controls[i].Kind != tray.KindButton {
+		if id == idOK { // Enter: the focused button
+			if f := user("GetFocus"); f != 0 && user("IsChild", hw, f) != 0 {
+				id = int(user("GetDlgCtrlID", f))
+			}
+		}
+		h.click(id)
+		return 0
+	case wmActivate:
+		if w&0xffff == waInactive {
+			if name := h.focused(); name != "" {
+				h.focus = name
+			}
 			return 0
 		}
-		switch a := h.layout.Controls[i].Action; {
-		case a == tray.ActionClose:
-			user("DestroyWindow", hw)
-		case a >= 0 && a < len(h.layout.Actions):
-			ic.chooseFrom(hw, h.layout.Actions[a])
-		}
+		h.restoreFocus()
 		return 0
 	case wmCtlColorStatic:
 		col := user("GetSysColor", colorWindowText)

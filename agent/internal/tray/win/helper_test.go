@@ -15,6 +15,7 @@ import (
 	"unsafe"
 
 	"github.com/heeo-dev/askorus/agent/internal/tray"
+	"golang.org/x/sys/windows"
 )
 
 func gdiObjects() int {
@@ -46,7 +47,7 @@ func TestHelperLayoutRealFonts(t *testing.T) {
 					t.Fatalf("no font at %d dpi", dpi)
 				}
 				m, done := measurer(body, bold)
-				l := tray.LayoutHelper(tray.Helper(s), m, dpi)
+				l := tray.LayoutHelper(tray.Helper(s), m, dpi, 0)
 				for i, c := range l.Controls {
 					width := c.W
 					if c.Kind != tray.KindText {
@@ -94,8 +95,31 @@ func TestRealHelper(t *testing.T) {
 		t.Skip("shows a window: ASKORUS_TEST_UI=1")
 	}
 	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
 	ended := make(chan error, 1)
-	go func() { ended <- Run(inR, io.Discard, t.Logf) }()
+	go func() { ended <- Run(inR, outW, t.Logf) }()
+	asked := make(chan string, 16)
+	go func() {
+		lr := tray.NewLineReader(outR, tray.MaxRequestLine)
+		for {
+			b, err := lr.Next()
+			if err != nil {
+				return
+			}
+			asked <- string(b)
+		}
+	}()
+	request := func(want string) {
+		t.Helper()
+		select {
+		case got := <-asked:
+			if !strings.Contains(got, want) {
+				t.Fatalf("asked %s, want %s", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no request, want %s", want)
+		}
+	}
 	send := func(m tray.ToIcon) {
 		b, err := tray.EncodeToIcon(m)
 		if err != nil {
@@ -133,10 +157,42 @@ func TestRealHelper(t *testing.T) {
 	if n, want := visibleButtons(find()), 2+len(s.Devices)+1; n != want {
 		t.Errorf("%d buttons shown, want %d", n, want)
 	}
-	// A new state is shown in the open window.
+	// The keys: the focus is on the first button, Tab moves it, a new
+	// state keeps it where it is, and Enter presses the focused button
+	// (#86 review).
+	h := find()
+	if got := focusName(h); got != "step:agent:button" {
+		t.Errorf("focus on %q at first", got)
+	}
+	key(h, vkTab)
+	waitFor("Tab did not move the focus", func() bool { return focusName(h) == "step:tailscale:button" })
 	s.Devices = s.Devices[:1]
 	send(tray.ToIcon{Type: tray.TypeState, State: &s})
-	time.Sleep(time.Second)
+	waitFor("the new state was not shown", func() bool { return visibleButtons(h) == 2+1+1 })
+	if got := focusName(h); got != "step:tailscale:button" {
+		t.Errorf("focus on %q after a new state", got)
+	}
+	key(h, vkReturn)
+	request(`"do":"tailscale-login"`)
+	// Many phones: eight are listed with a line for the rest, and the
+	// window stays on the screen's work area.
+	for i := range 30 {
+		s.Devices = append(s.Devices, tray.Device{ID: fmt.Sprintf("%x", 0x100+i), Name: fmt.Sprintf("Phone %d", i)})
+	}
+	send(tray.ToIcon{Type: tray.TypeState, State: &s})
+	waitFor("the many phones were not shown", func() bool { return visibleButtons(h) > 4 })
+	time.Sleep(500 * time.Millisecond)
+	if n := visibleButtons(h); n > 2+tray.HelperMaxDevices+1 {
+		t.Errorf("%d buttons for 31 phones", n)
+	}
+	var wr rect
+	user("GetWindowRect", h, uintptr(unsafe.Pointer(&wr)))
+	var mi monitorInfo
+	mi.Size = uint32(unsafe.Sizeof(mi))
+	user("GetMonitorInfoW", user("MonitorFromWindow", h, monitorNearest), uintptr(unsafe.Pointer(&mi)))
+	if wr.T < mi.Work.T || wr.B > mi.Work.B {
+		t.Errorf("window %+v leaves the work area %+v", wr, mi.Work)
+	}
 	user("PostMessageW", find(), wmClose, 0, 0)
 	waitFor("the setup window did not close", func() bool { return find() == 0 })
 	select {
@@ -210,6 +266,64 @@ func capture(h uintptr, file string) error {
 	}
 	defer f.Close()
 	return png.Encode(f, im)
+}
+
+const (
+	vkTab     = 0x09
+	vkReturn  = 0x0D
+	wmKeyDown = 0x0100
+	wmKeyUp   = 0x0101
+)
+
+// key presses vk in the setup window h as a person would: to the control
+// with the focus, through the message loop.
+func key(h, vk uintptr) {
+	to := focusOf(h)
+	if to == 0 {
+		to = h
+	}
+	user("PostMessageW", to, wmKeyDown, vk, 1)
+	user("PostMessageW", to, wmKeyUp, vk, 1|3<<30)
+}
+
+// guiThreadInfo is GUITHREADINFO.
+type guiThreadInfo struct {
+	Size, Flags                             uint32
+	Active, Focus, Capture, MenuOwner, Move uintptr
+	Caret                                   uintptr
+	CaretRect                               rect
+}
+
+// focusOf is the window with the focus on h's thread.
+func focusOf(h uintptr) uintptr {
+	var g guiThreadInfo
+	g.Size = uint32(unsafe.Sizeof(g))
+	if user("GetGUIThreadInfo", user("GetWindowThreadProcessId", h, 0), uintptr(unsafe.Pointer(&g))) == 0 {
+		return 0
+	}
+	return g.Focus
+}
+
+// focusName is the layout name of the control with the focus in the open
+// setup window, or "".
+func focusName(h uintptr) string {
+	f := focusOf(h)
+	if f == 0 || user("GetParent", f) != h {
+		return ""
+	}
+	n := make([]uint16, 64)
+	user("GetWindowTextW", f, uintptr(unsafe.Pointer(&n[0])), 64)
+	text := windows.UTF16ToString(n)
+	// The button texts of manyDevices in Korean.
+	switch text {
+	case "로그인할 때 켜기":
+		return "step:agent:button"
+	case "로그인":
+		return "step:tailscale:button"
+	case "닫기":
+		return "close"
+	}
+	return "button:" + text
 }
 
 func visibleButtons(parent uintptr) int {

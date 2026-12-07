@@ -37,4 +37,4 @@ func trayWindow() int { return trayExitNoScreen }
 
 func watchShowSetup(context.Context, int, func()) error { return nil }
 
-func signalShowSetup(int) error { return errNoShowSetup }
+func signalShowSetup(string, int) error { return errNoShowSetup }

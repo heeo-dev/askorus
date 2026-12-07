@@ -286,7 +286,7 @@ func TestTrayShowEvent(t *testing.T) {
 		return
 	}
 	// No agent: it says so.
-	if err := show(); err == nil || !errors.Is(signalShowSetup(cfg.Port), errNoShowSetup) {
+	if err := show(); err == nil || !errors.Is(signalShowSetup(dir, cfg.Port), errNoShowSetup) {
 		t.Fatalf("tray show with no agent: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -317,7 +317,7 @@ func TestTrayShowEvent(t *testing.T) {
 	// The agent ends: the event goes with it.
 	cancel()
 	deadline := time.Now().Add(3 * time.Second)
-	for signalShowSetup(cfg.Port) == nil {
+	for signalShowSetup(dir, cfg.Port) == nil {
 		if time.Now().After(deadline) {
 			t.Fatal("the event stays after the agent ended")
 		}

@@ -525,7 +525,7 @@ func trayCmd(dir string, args []string, out io.Writer) error {
 		if !cfg.TrayOn() {
 			return fail("the taskbar icon is off, and the setup window comes with it: askorus-agent tray on", "작업표시줄 아이콘이 꺼져 있어 설정 도우미도 열 수 없습니다: askorus-agent tray on")
 		}
-		if err := signalShowSetup(cfg.Port); err != nil {
+		if err := signalShowSetup(dir, cfg.Port); err != nil {
 			return fail("no running agent with a taskbar icon here (askorus-agent start)", "아이콘이 있는 에이전트가 돌고 있지 않습니다 (askorus-agent start)")
 		}
 		say(out, m("the setup window opens on this PC's screen", "이 PC 화면에 설정 도우미가 열립니다"))
