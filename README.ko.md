@@ -96,13 +96,15 @@ irm https://github.com/heeo-dev/askorus/releases/latest/download/install.ps1 | i
 
 **Windows, 터미널 없이(0.7.0부터).** [최신 릴리스](https://github.com/heeo-dev/askorus/releases/latest)에서 `askorus-agent-windows-amd64.exe`를 받아 두 번 누르세요('관리자 권한으로 실행' 말고). 파일에 아직 서명이 없어 Windows가 먼저 'PC를 보호했습니다'라고 할 수 있습니다. '추가 정보'를 누르고 '실행'을 고르세요. 이 파일 때문에 SmartScreen이나 다른 보안 기능을 끄지는 마세요. 작은 창이 이 Windows 사용자에게 설치할지 묻고, 로그인할 때 켜기와 터미널에서 쓰기(PATH) 두 가지를 고를 수 있습니다(둘 다 켜짐). 위의 한 줄과 같은 폴더에 설치하고, 시작 메뉴와 '설정 › 앱'에 Askorus를 넣고, 에이전트를 켜서 설정 도우미를 엽니다. 받은 파일은 그 뒤 지워도 됩니다. 이미 설치돼 있으면 받은 파일을 열어도 아무것도 바꾸지 않고 설치된 에이전트를 엽니다. 새 버전은 에이전트의 서명된 업데이트로 받습니다(작업표시줄 아이콘 메뉴의 [업데이트 확인]).
 
+**작업표시줄 아이콘(Windows, 0.7.0부터).** 에이전트가 도는 동안 작업표시줄 알림 영역에 Askorus 아이콘이 있습니다. 설정 도우미 창은 네 단계를 차례로 봅니다. 에이전트, Tailscale([로그인]은 Tailscale의 로그인 화면을 엽니다), AI 프로그램 한 줄씩([로그인]은 그 AI의 로그인 명령을 새 터미널 창에서 켜고, 로그인은 그 창에서 합니다. 없는 AI는 [설치 페이지]가 공식 페이지를 열고 [설치 명령 복사]가 공식 명령을 복사하며, 실행은 직접 합니다), 폰(폰의 Askorus에서 이 PC를 누르세요)입니다. 폰이 짝 맺기를 요청하면 PC 화면에 묻는 창이 뜹니다. 아이콘 메뉴에는 짝 맺은 기기, [업데이트 확인](누를 때만 GitHub에 묻습니다), 로그인할 때 켜기, 기록 폴더 열기, 정보, 끝내기도 있습니다. 아이콘이 도는 PC에는 앱도 터미널 명령 대신 'PC의 Askorus 아이콘에서 설정 도우미를 열어' 하라고 안내합니다.
+
 **macOS와 Linux.** 터미널을 열고 아래 한 줄을 붙여 넣으세요(`sudo` 없이, 본인 계정으로).
 
 ```sh
 curl -fsSL https://github.com/heeo-dev/askorus/releases/latest/download/install.sh | sh
 ```
 
-스크립트가 GitHub 릴리스에서 내 운영체제에 맞는 에이전트를 받아 SHA-256을 확인하고, `%LOCALAPPDATA%\Programs\Askorus`(Windows)나 `~/.local/bin`(macOS, Linux)에 둔 뒤 `askorus-agent setup`을 시작합니다. 업데이트할 때도 같은 줄을 다시 실행하면 됩니다. 0.5.0부터는 에이전트가 서명된 새 버전으로 스스로 업데이트합니다. 앱에서 [업데이트]를 누르거나(한 번에 화면 위쪽의 띠, 내 PC, 또는 설정 > 그 PC > 에이전트 업데이트) PC에서 `askorus-agent update now`를 실행하세요. 업데이트는 기본으로 켜져 있고, 에이전트는 폰이 물을 때만 GitHub에 최신 버전을 묻습니다. 끄려면 `askorus-agent update off`(폰 하나만 막으려면 `askorus-agent devices update <id> off`)입니다. 0.5.0보다 옛 에이전트는 한 번만 설치 한 줄로 업데이트하면 됩니다.
+스크립트가 GitHub 릴리스에서 내 운영체제에 맞는 에이전트를 받아 SHA-256을 확인하고, `%LOCALAPPDATA%\Programs\Askorus`(Windows)나 `~/.local/bin`(macOS, Linux)에 둔 뒤 `askorus-agent setup`을 시작합니다. 업데이트할 때도 같은 줄을 다시 실행하면 됩니다. 0.5.0부터는 에이전트가 서명된 새 버전으로 스스로 업데이트합니다. 앱에서 [업데이트]를 누르거나(한 번에 화면 위쪽의 띠, 내 PC, 또는 설정 > 그 PC > 에이전트 업데이트) PC에서 `askorus-agent update now`를 실행하세요. 업데이트는 기본으로 켜져 있고, 에이전트는 폰이 물을 때만(0.7.0부터 Windows에서는 작업표시줄 아이콘의 [업데이트 확인]을 누를 때도) GitHub에 최신 버전을 묻습니다. 끄려면 `askorus-agent update off`(폰 하나만 막으려면 `askorus-agent devices update <id> off`)입니다. 0.5.0보다 옛 에이전트는 한 번만 설치 한 줄로 업데이트하면 됩니다.
 
 setup은 차례로 안내합니다. 에이전트를 PATH에 넣고, AI 프로그램을 점검하고, 에이전트를 켜고 로그인할 때 켜지게 합니다. 그다음 이 PC를 Tailscale에 로그인할 링크를(같은 링크의 QR도) 보여 줍니다. 한 번만 하면 됩니다. 마지막으로 짝 맺기 창을 엽니다. 앱에서 같은 계정으로 Tailscale에 로그인하고 목록에 뜬 내 PC를 누르면 됩니다. QR을 찍을 필요는 없습니다(PC가 목록에 안 보이는 폰을 위해 QR도 같이 보여 줍니다). 이 창은 5분 동안 열려 있습니다. 그때까지 앱이 준비되지 않아도 괜찮습니다. 나중에 앱에서 PC를 누르고 PC 화면에 뜨는 작은 창에서 허용하거나, `askorus-agent pair`를 다시 실행하면 됩니다.
 
@@ -221,7 +223,7 @@ PC의 Claude Code나 Codex에 내 운영체제에 맞는 글을 붙여 넣으세
 
 ## 지우기
 
-**Windows(0.7.0부터):** '설정 › 앱 › Askorus PC agent › 제거'. 먼저 묻고, 기본으로는 설정과 짝 맺은 폰, 이 PC의 Tailscale 로그인을 남겨 다시 설치하면 이어서 씁니다(체크하면 그것까지 지움). 에이전트를 끄고, 로그인할 때 켜기와 PATH, 시작 메뉴 바로 가기를 없애고, 설치 폴더를 지웁니다. 어느 시스템에서나 터미널로도 됩니다.
+**Windows(0.7.0부터):** '설정 › 앱 › Askorus PC agent › 제거'. 먼저 묻고, 기본으로는 설정과 짝 맺은 폰, 이 PC의 Tailscale 로그인을 남겨 다시 설치하면 이어서 씁니다(체크하면 그것까지 지움). 관리자 권한으로는 하지 않습니다. 에이전트를 끄고, 로그인할 때 켜기와 PATH, 시작 메뉴 바로 가기를 없애고, 설치 폴더를 지웁니다. 어느 시스템에서나 터미널로도 됩니다.
 
 ```
 askorus-agent uninstall
