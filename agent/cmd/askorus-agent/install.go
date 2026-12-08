@@ -523,11 +523,11 @@ func uninstallRun(dir string, o uninstallOpts, in io.Reader, out io.Writer) erro
 	// The photos of questions (#14): the agent deletes them itself, so the
 	// folder is empty unless an agent was cut off.
 	uploadsFolder, _ := config.UploadsFolder(dir)
-	if uploadsFolder != "" {
+	if uploadsFolder != "" && !config.Linked(uploadsFolder) {
 		plan = append(plan, m("delete the photos left in %s", "%s에 남은 사진 삭제", uploadsFolder))
 	}
 	madeFolder, _ := config.MadeFolder(dir)
-	if madeFolder != "" {
+	if madeFolder != "" && !config.Linked(madeFolder) {
 		plan = append(plan, m("delete the made pictures left in %s", "%s에 남은 만든 사진 삭제", madeFolder))
 	}
 	if o.all {
@@ -548,6 +548,8 @@ func uninstallRun(dir string, o uninstallOpts, in io.Reader, out io.Writer) erro
 	}
 	release := func() {}
 	if !o.held {
+		// Both locks for the installed agent, so an update by an agent
+		// before 0.7.0 keeps it out too (changeLocks, #88 review).
 		lockDir, err := changeLockDir(dir)
 		if err != nil {
 			return err
@@ -557,7 +559,11 @@ func uninstallRun(dir string, o uninstallOpts, in io.Reader, out io.Writer) erro
 		if err := os.MkdirAll(lockDir, 0o700); err != nil {
 			return err
 		}
-		unlock, err := update.Lock(lockDir, os.Getpid(), updatePID)
+		locks, err := changeLocks(dir)
+		if err != nil {
+			return err
+		}
+		unlock, err := lockAll(locks...)
 		if errors.Is(err, update.ErrBusy) {
 			return errChangeBusy
 		}
@@ -634,7 +640,9 @@ func uninstallRun(dir string, o uninstallOpts, in io.Reader, out io.Writer) erro
 	os.Remove(schemaFile)
 	os.Remove(synthSchemaFile)
 	os.Remove(refineSchemaFile)
-	if uploadsFolder != "" {
+	// A media folder that is a link or a junction, or is reached through
+	// one, is left alone: nothing is deleted through it (#88 review).
+	if uploadsFolder != "" && !config.Linked(uploadsFolder) {
 		// Open deletes the store's own files and nothing else; Close then
 		// leaves the folder empty, and an empty folder is removed.
 		if photos, err := uploads.Open(uploadsFolder); err == nil {
@@ -642,7 +650,7 @@ func uninstallRun(dir string, o uninstallOpts, in io.Reader, out io.Writer) erro
 			os.Remove(uploadsFolder)
 		}
 	}
-	if madeFolder != "" {
+	if madeFolder != "" && !config.Linked(madeFolder) {
 		if copies, err := made.Open(madeFolder); err == nil {
 			copies.Close()
 			os.Remove(madeFolder)
@@ -652,6 +660,9 @@ func uninstallRun(dir string, o uninstallOpts, in io.Reader, out io.Writer) erro
 		// Only the agent's own files, agent.json last: a delete that stops
 		// keeps the settings, so it can be run again (#88 review).
 		left, err := clearAgentFiles(dir)
+		if err == nil {
+			err = removeSettings(dir)
+		}
 		if err != nil {
 			return fail("could not delete every file of the agent in %s; its settings stay, so run uninstall -all again (%v)",
 				"%s의 에이전트 파일을 다 지우지 못했습니다. 설정은 남겨 두었으니 uninstall -all을 다시 하세요 (%v)", dir, err)

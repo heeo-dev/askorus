@@ -73,6 +73,12 @@ func TestClearAgentFilesKeepsTheSettings(t *testing.T) {
 	if _, err := clearAgentFiles(dir); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Stat(filepath.Join(dir, config.FileName)); err != nil {
+		t.Fatal("the settings went with the files; they go last, by removeSettings")
+	}
+	if err := removeSettings(dir); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(filepath.Join(dir, config.FileName)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("the settings stay")
 	}
@@ -99,6 +105,37 @@ func TestUninstallUIAllStopsOnAFileThatStays(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(r.dir, config.FileName)); err != nil {
 		t.Fatal("the settings went")
+	}
+}
+
+// R-234: Settings › Apps with the settings, and the program cannot be
+// moved (another volume, a file held): agent.json stays, so the
+// uninstall can be run again from the same folder; the next run removes
+// it last.
+func TestUninstallUIAllKeepsTheSettingsWhenTheMoveFails(t *testing.T) {
+	r := newUIRig(t)
+	agentRuns(t, false)
+	t.Setenv(testUIChecksEnv, "1")
+	r.moveFails = true
+	uninstallUICmd(r.dir)
+	if s := r.said(t); len(s) != 1 || s[0] != tray.SayUninstallStopped {
+		t.Fatalf("said %v", s)
+	}
+	if _, err := os.Stat(r.target); err != nil {
+		t.Fatal("the program went")
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, config.FileName)); err != nil {
+		t.Fatal("the settings went before the program")
+	}
+
+	os.Remove(r.log)
+	r.moveFails = false
+	uninstallUICmd(r.dir)
+	if s := r.said(t); len(s) != 1 || s[0] != tray.SayUninstalledAll {
+		t.Fatalf("again: said %v", s)
+	}
+	if _, err := os.Stat(r.dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the agent folder stays")
 	}
 }
 
@@ -129,6 +166,32 @@ func TestUninstallTakesTheInstallLock(t *testing.T) {
 	}
 	if update.LockHolder(ld) != 0 {
 		t.Fatal("the lock stays")
+	}
+}
+
+// R-232: while an agent before 0.7.0 updates to this version it holds
+// only its agent folder's lock: the uninstall from a terminal and from
+// Settings › Apps wait for it too, and leave the install's lock free.
+func TestUninstallWaitsForAnOldAgentsUpdate(t *testing.T) {
+	r := newUIRig(t)
+	agentRuns(t, false)
+	ld, _ := installLockDir()
+	unlock, err := update.Lock(r.dir, os.Getppid(), func(int) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = uninstallCmd(r.dir, []string{"-yes"}, strings.NewReader(""), io.Discard)
+	if !errors.Is(err, errChangeBusy) || !r.installed() {
+		unlock()
+		t.Fatalf("terminal: %v, installed %v", err, r.installed())
+	}
+	uninstallUICmd(r.dir)
+	unlock()
+	if s := r.said(t); len(s) != 1 || s[0] != tray.SayBusy || !r.installed() {
+		t.Fatalf("Settings › Apps: said %v, installed %v", s, r.installed())
+	}
+	if update.LockHolder(ld) != 0 {
+		t.Fatal("the install's lock stays")
 	}
 }
 

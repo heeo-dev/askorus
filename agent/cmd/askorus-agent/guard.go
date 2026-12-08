@@ -208,8 +208,10 @@ func agentFile(name string) (file, folder bool) {
 // clearAgentFiles deletes the agent's own files and folders in dir (see
 // agentFile) and leaves every other file; it returns the names left. A
 // folder of the list that is a junction or a link loses only the link. The
-// update lock a running process holds is left to it. agent.json goes last
-// and only when all the rest went: an error says what could not be deleted.
+// update lock a running process holds is left to it, and so is agent.json:
+// the ground to run the delete again, removed by removeSettings once all
+// the rest of the uninstall is done (#88 review). An error says what could
+// not be deleted.
 func clearAgentFiles(dir string) (left []string, err error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -251,10 +253,15 @@ func clearAgentFiles(dir string) (left []string, err error) {
 	if len(failed) > 0 {
 		return left, errors.Join(failed...)
 	}
-	if err := os.Remove(filepath.Join(dir, config.FileName)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return left, err
-	}
 	return left, nil
+}
+
+// removeSettings deletes agent.json, the last of the agent's files.
+func removeSettings(dir string) error {
+	if err := os.Remove(filepath.Join(dir, config.FileName)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // errLeftInAgentDir: files the agent did not make stay in its folder.

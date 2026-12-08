@@ -632,18 +632,20 @@ func removeEntryOwned(places winshell.Places, exe string) error {
 // the lock is busy it does nothing: an install or an uninstall writes or
 // removes them itself, and an update has update-finish write them once it
 // has taken (shellSyncHeld).
-func shellSyncCmd() error {
+func shellSyncCmd(dir string) error {
 	if !releaseBuild() {
 		return nil
 	}
 	if _, err := installedSelf(); err != nil {
 		return nil
 	}
-	lockDir, err := installLockDir()
+	// Both locks: while an agent before 0.7.0 updates to this one it holds
+	// the agent folder's, and this version is not taken yet (#88 review).
+	locks, err := changeLocks(dir)
 	if err != nil {
 		return nil
 	}
-	unlock, err := update.Lock(lockDir, os.Getpid(), updatePID)
+	unlock, err := lockAll(locks...)
 	if err != nil {
 		return nil
 	}
@@ -672,6 +674,32 @@ func shellSyncHeld() error {
 		return nil
 	}
 	return writeShell(places, target, link)
+}
+
+// shellAfterRollback removes the shortcut, the marker and the uninstall
+// entry of the install at exe once an update went back to from, a version
+// before shellMinVersion: that version does not run uninstall-ui, so the
+// entry would not work, and the shortcut would say a version that is gone
+// (#88 review). Only the install's own at the install place go. The caller
+// (update-finish) holds the locks.
+func shellAfterRollback(exe, from string) error {
+	if !update.Newer(shellMinVersion, from) {
+		return nil
+	}
+	if t := installTarget(); t == "" || !samePlace(realPlace(exe), realPlace(t)) {
+		return nil
+	}
+	places, err := shellPlaces()
+	if err != nil {
+		return nil // a test run without places of its own
+	}
+	if err := removeLinkOwned(places, exe); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(filepath.Dir(exe), shellMarker)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return removeEntryOwned(places, exe)
 }
 
 // shellSyncLater starts shell-sync when it has something to do; serve calls
@@ -782,11 +810,11 @@ func uninstallUICmd(dir string) error {
 		ui.say(tray.SayUninstallStopped, true, ui.step(step, err))
 		return nil
 	}
-	lockDir, err := installLockDir()
+	locks, err := changeLocks(dir)
 	if err != nil {
 		return stopped(tray.StepLock, err)
 	}
-	unlock, err := update.Lock(lockDir, os.Getpid(), updatePID)
+	unlock, err := lockAll(locks...)
 	if errors.Is(err, update.ErrBusy) {
 		ui.say(tray.SayBusy, true)
 		return nil
@@ -830,6 +858,13 @@ func uninstallUICmd(dir string) error {
 		return nil
 	}
 	if all {
+		// The settings go last of all: until the program and the entry are
+		// gone they are the ground to run the uninstall again (#88 review).
+		if err := removeSettings(dir); err != nil {
+			ui.say(tray.SayUninstallLeft, true, ui.step(tray.StepSettings, err))
+			return nil
+		}
+		unlock()       // its lock file is in the agent folder
 		os.Remove(dir) // only when nothing is left in it
 		if len(left) > 0 {
 			ui.say(tray.SayUninstallLeft, true, ui.step(tray.StepSettings, errLeftInAgentDir(dir, left)))

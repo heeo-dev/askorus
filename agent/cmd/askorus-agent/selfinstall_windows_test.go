@@ -677,12 +677,12 @@ func TestShellSync(t *testing.T) {
 	}
 
 	official = ""
-	if err := shellSyncCmd(); err != nil || written() {
+	if err := shellSyncCmd(dir); err != nil || written() {
 		t.Fatalf("a plain build wrote the entry: %v", err)
 	}
 	official = "1"
 	installedSelf = func() (string, error) { return "", errNotInstalled }
-	if err := shellSyncCmd(); err != nil || written() {
+	if err := shellSyncCmd(dir); err != nil || written() {
 		t.Fatalf("a file that is not the installed one wrote the entry: %v", err)
 	}
 	installedSelf = func() (string, error) { return target, nil }
@@ -691,15 +691,30 @@ func TestShellSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = shellSyncCmd()
+	err = shellSyncCmd(dir)
 	unlock()
 	if err != nil || written() {
 		t.Fatalf("written while an uninstall or update held the lock: %v", err)
 	}
-	if err := shellSyncCmd(); err != nil || !written() {
-		t.Fatalf("not written when free: %v", err)
+	// R-232: an agent before 0.7.0 updates to this one under its agent
+	// folder's lock alone; until update-finish has taken it, nothing is
+	// written.
+	unlock, err = update.Lock(dir, os.Getppid(), func(int) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = shellSyncCmd(dir)
+	unlock()
+	if err != nil || written() {
+		t.Fatalf("written while an older agent's update held the agent folder's lock: %v", err)
 	}
 	if update.LockHolder(ld) != 0 {
-		t.Fatal("the lock stays")
+		t.Fatal("the install's lock stays after the agent folder's was busy")
+	}
+	if err := shellSyncCmd(dir); err != nil || !written() {
+		t.Fatalf("not written when free: %v", err)
+	}
+	if update.LockHolder(ld) != 0 || update.LockHolder(dir) != 0 {
+		t.Fatal("a lock stays")
 	}
 }

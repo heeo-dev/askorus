@@ -141,8 +141,19 @@ func TestClearAgentFiles(t *testing.T) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if !slices.Equal(names, []string{"mine", "notes.txt"}) {
+	// agent.json is not in the list: it goes last of all, by
+	// removeSettings, after the program and the entry (#88 review).
+	if !slices.Equal(names, []string{config.FileName, "mine", "notes.txt"}) {
 		t.Fatalf("in the folder: %v", names)
+	}
+	if err := removeSettings(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeSettings(dir); err != nil {
+		t.Fatalf("again: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, config.FileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the settings stay")
 	}
 	if _, err := os.Stat(filepath.Join(outside, "keep.jpg")); err != nil {
 		t.Fatal("deleted through a link")

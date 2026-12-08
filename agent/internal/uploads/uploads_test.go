@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -275,5 +277,55 @@ func TestCloseDeletesEverything(t *testing.T) {
 func TestOpenWantsAnAbsoluteFolder(t *testing.T) {
 	if _, err := Open("uploads"); err == nil {
 		t.Fatal("a relative folder was taken")
+	}
+}
+
+// linkDir makes link a link to the folder target: a junction on Windows
+// (no administrator needed), a symbolic link elsewhere.
+func linkDir(t *testing.T, link, target string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		out, err := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/c", "mklink", "/J", link, target).CombinedOutput()
+		if err != nil {
+			t.Skipf("no junction: %v %s", err, out)
+		}
+	} else if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no link: %v", err)
+	}
+	t.Cleanup(func() { os.Remove(link) })
+}
+
+// R-233: an uploads folder that is a link or a junction, or on Windows is
+// reached through one, is not cleared: the files beyond it stay, even by
+// the store's own names.
+func TestOpenDeletesNothingThroughALink(t *testing.T) {
+	root := t.TempDir()
+	elsewhere := filepath.Join(root, "elsewhere")
+	if err := os.MkdirAll(elsewhere, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := "up_" + strings.Repeat("a", 32) + ".jpg"
+	if err := os.MkdirAll(filepath.Join(elsewhere, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "uploads")
+	linkDir(t, link, elsewhere)
+	dirs := []string{link}
+	if runtime.GOOS == "windows" {
+		dirs = append(dirs, filepath.Join(link, "sub"))
+	}
+	for _, dir := range dirs {
+		own := filepath.Join(dir, name)
+		if err := os.WriteFile(own, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+		if _, err := os.Stat(own); err != nil {
+			t.Fatalf("Open(%s) deleted a file through the link: %v", dir, err)
+		}
 	}
 }

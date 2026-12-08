@@ -29,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/heeo-dev/askorus/agent/internal/config"
 	"github.com/heeo-dev/askorus/agent/internal/core"
 )
 
@@ -143,8 +144,12 @@ var photoFolderRe = regexp.MustCompile(`^[0-9a-f]{24}$`)
 const staleAfter = 15 * time.Minute
 
 // sweepPhotoFolders removes the run folders under root that are older than
-// staleAfter (R-125). Only names this adapter makes are touched.
+// staleAfter (R-125). Only names this adapter makes are touched, and none
+// in a folder reached through a link or a junction (#88 review).
 func sweepPhotoFolders(root string, now time.Time) {
+	if config.Linked(root) {
+		return
+	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return

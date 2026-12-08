@@ -230,7 +230,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	case uninstallUIArg: // Settings › Apps' (part 29), not a command for people
 		return uninstallUICmd(dir)
 	case shellSyncArg: // serve's (decision G), not a command for people
-		return shellSyncCmd()
+		return shellSyncCmd(dir)
 	case "end-stuck": // install.sh's (R-178), not a command for people
 		return endStuckCmd(dir, args[1:], out)
 	}

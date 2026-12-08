@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/heeo-dev/askorus/agent/internal/config"
 	"github.com/heeo-dev/askorus/agent/internal/core"
 )
 
@@ -94,8 +95,12 @@ func (s *Store) Dir() string { return s.dir }
 
 // clearFolder deletes the store's own files from the folder: kept photos by
 // their name, and the temporary files of a write that was cut off. Anything
-// else is left alone.
+// else is left alone, and so is a folder reached through a link or a
+// junction: nothing is deleted through one (#88 review).
 func (s *Store) clearFolder() {
+	if config.Linked(s.dir) {
+		return
+	}
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return

@@ -91,6 +91,10 @@ const announceEnv = "ASKORUS_ANNOUNCE"
 // written again, so a shortcut the person deleted is not made again.
 const shellMarker = "askorus-shell.txt"
 
+// shellMinVersion is the first version that writes the Start menu shortcut
+// and the Settings › Apps entry, and runs uninstall-ui behind the entry.
+const shellMinVersion = "0.7.0"
+
 // shellNext says what an agent at the install path does about the shortcut
 // and the entry, given the marker it read (ok false: no marker).
 func shellNext(marker string, ok bool, mine string) (entry, link bool) {

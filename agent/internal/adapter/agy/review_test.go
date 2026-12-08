@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -133,5 +135,38 @@ func TestAskTimeoutWhileServerBusy(t *testing.T) {
 	var ae *core.ActionError
 	if !errors.As(err, &ae) || ae.Code != core.ErrCodeAskTimeout || ae.Hint != core.HintServerBusy {
 		t.Errorf("busy timeout = %v", err)
+	}
+}
+
+// linkDir makes link a link to the folder target: a junction on Windows
+// (no administrator needed), a symbolic link elsewhere.
+func linkDir(t *testing.T, link, target string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		out, err := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/c", "mklink", "/J", link, target).CombinedOutput()
+		if err != nil {
+			t.Skipf("no junction: %v %s", err, out)
+		}
+	} else if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no link: %v", err)
+	}
+	t.Cleanup(func() { os.Remove(link) })
+}
+
+// R-233: the sweep does not reach through a photo folder that is a link
+// or a junction: a stale run folder beyond it stays.
+func TestSweepPhotoFoldersSkipsALink(t *testing.T) {
+	root := t.TempDir()
+	elsewhere := filepath.Join(root, "elsewhere")
+	old := filepath.Join(elsewhere, "0123456789abcdef01234567")
+	os.MkdirAll(old, 0o700)
+	os.WriteFile(filepath.Join(old, "photo-1.jpg"), testJPEG, 0o600)
+	past := time.Now().Add(-time.Hour)
+	os.Chtimes(old, past, past)
+	link := filepath.Join(root, PhotoFolderName)
+	linkDir(t, link, elsewhere)
+	sweepPhotoFolders(link, time.Now())
+	if _, err := os.Stat(old); err != nil {
+		t.Fatalf("the sweep removed a folder through the link: %v", err)
 	}
 }

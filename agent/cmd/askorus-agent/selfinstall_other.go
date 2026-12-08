@@ -16,7 +16,7 @@ func uninstallUICmd(string) error {
 	return fail("uninstall-ui is for Windows; use: askorus-agent uninstall", "uninstall-ui는 Windows용입니다. askorus-agent uninstall을 쓰세요")
 }
 
-func shellSyncCmd() error { return nil }
+func shellSyncCmd(string) error { return nil }
 
 func shellSyncLater(interface{ Warn(string, ...any) }) {}
 
@@ -49,3 +49,7 @@ func changeLockDir(dir string) (string, error) { return dir, nil }
 // shellSyncHeld writes the Start menu shortcut and the uninstall entry:
 // Windows only.
 func shellSyncHeld() error { return nil }
+
+// shellAfterRollback removes the shortcut and the entry an update wrote:
+// Windows only.
+func shellAfterRollback(string, string) error { return nil }

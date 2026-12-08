@@ -274,3 +274,33 @@ func TestUninstallRemovesSynthSchema(t *testing.T) {
 		t.Errorf("again: %v", err)
 	}
 }
+
+// R-233: uninstall clears the photos and the made pictures by the stores'
+// own names, but not in a folder that is a link or a junction: the files
+// beyond it, and the link, stay.
+func TestUninstallDeletesNothingThroughAMediaLink(t *testing.T) {
+	judgeCleanups.reset(nil)
+	dir, _ := uninstallDir(t)
+	t.Setenv("ASKORUS_AGENT_DIR", dir)
+	elsewhere := t.TempDir()
+	own := map[string]string{
+		"uploads": "up_" + strings.Repeat("a", 32) + ".jpg",
+		"made":    "img_" + strings.Repeat("a", 32) + ".png",
+	}
+	for folder, name := range own {
+		target := filepath.Join(elsewhere, folder)
+		writeAll(t, target, name)
+		dirLink(t, filepath.Join(dir, folder), target)
+	}
+	if err := uninstallCmd(dir, []string{"-yes"}, strings.NewReader(""), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	for folder, name := range own {
+		if _, err := os.Stat(filepath.Join(elsewhere, folder, name)); err != nil {
+			t.Errorf("%s: deleted through the link: %v", folder, err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, folder)); err != nil {
+			t.Errorf("%s: the link went: %v", folder, err)
+		}
+	}
+}

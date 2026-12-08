@@ -143,13 +143,13 @@ func (c Config) AskFolder() (string, error) {
 // inside the ask folder or a project.
 func UploadsFolder(dir string) (string, error) {
 	if os.Getenv("ASKORUS_AGENT_DIR") != "" && filepath.IsAbs(dir) {
-		return realPath(filepath.Join(dir, "uploads")), nil
+		return mediaFolder(dir, "uploads"), nil
 	}
 	base, err := CacheBase()
 	if err != nil {
 		return "", err
 	}
-	return realPath(filepath.Join(base, "uploads")), nil
+	return mediaFolder(base, "uploads"), nil
 }
 
 // MadeFolder is where the agent keeps copies of the pictures AIs make
@@ -157,13 +157,20 @@ func UploadsFolder(dir string) (string, error) {
 // folder or a project.
 func MadeFolder(dir string) (string, error) {
 	if os.Getenv("ASKORUS_AGENT_DIR") != "" && filepath.IsAbs(dir) {
-		return realPath(filepath.Join(dir, "made")), nil
+		return mediaFolder(dir, "made"), nil
 	}
 	base, err := CacheBase()
 	if err != nil {
 		return "", err
 	}
-	return realPath(filepath.Join(base, "made")), nil
+	return mediaFolder(base, "made"), nil
+}
+
+// mediaFolder is the folder name under parent, with parent by its real
+// path but name as it is: when name itself is a link, Linked still sees
+// it, so the cleanups never delete through it (#88 review).
+func mediaFolder(parent, name string) string {
+	return filepath.Join(realPath(parent), name)
 }
 
 // realPath returns path with its symbolic links resolved, as far as the
@@ -186,6 +193,26 @@ func realPath(path string) string {
 			return path
 		}
 		p, rest = parent, filepath.Join(filepath.Base(p), rest)
+	}
+}
+
+// Linked reports whether path is a symbolic link, a junction or another
+// reparse point, or, on Windows, a folder on the way to it is. A cleanup
+// that deletes files by their names (the photos, the made pictures, the
+// photo runs) does nothing in such a folder: it never deletes through a
+// link into a folder that is not the agent's (#88 review). macOS reaches
+// its temp folders through /var, a link of the system's, so there only
+// the folder itself is looked at.
+func Linked(path string) bool {
+	for p := filepath.Clean(path); ; {
+		if fi, err := os.Lstat(p); err == nil && fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return true
+		}
+		parent := filepath.Dir(p)
+		if runtime.GOOS != "windows" || parent == p {
+			return false
+		}
+		p = parent
 	}
 }
 

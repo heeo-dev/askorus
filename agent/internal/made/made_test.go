@@ -3,7 +3,9 @@ package made
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -203,5 +205,44 @@ func TestOpenDeletesOnlyTheStoresOwnFiles(t *testing.T) {
 	}
 	if len(left) != 2 || left[0] != "img_short.png" || left[1] != "notes.txt" {
 		t.Errorf("left = %v", left)
+	}
+}
+
+// linkDir makes link a link to the folder target: a junction on Windows
+// (no administrator needed), a symbolic link elsewhere.
+func linkDir(t *testing.T, link, target string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		out, err := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/c", "mklink", "/J", link, target).CombinedOutput()
+		if err != nil {
+			t.Skipf("no junction: %v %s", err, out)
+		}
+	} else if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no link: %v", err)
+	}
+	t.Cleanup(func() { os.Remove(link) })
+}
+
+// R-233: a made pictures folder that is a link or a junction is not
+// cleared: the files beyond it stay, even by the store's own names.
+func TestOpenDeletesNothingThroughALink(t *testing.T) {
+	root := t.TempDir()
+	elsewhere := filepath.Join(root, "elsewhere")
+	if err := os.MkdirAll(elsewhere, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(elsewhere, "img_"+string(bytes.Repeat([]byte{'a'}, 32))+".png")
+	if err := os.WriteFile(own, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "made")
+	linkDir(t, link, elsewhere)
+	s, err := Open(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if _, err := os.Stat(own); err != nil {
+		t.Fatalf("Open deleted a file through the link: %v", err)
 	}
 }
