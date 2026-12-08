@@ -56,8 +56,11 @@ var (
 	// updateShellBack removes them when an update went back to a version
 	// before shellMinVersion (Windows); tests count it.
 	updateShellBack = shellAfterRollback
-	updateUp        = func(port int) bool { return agentRunning(port) }
-	updateStop      = signalStop
+	// updateTransfer hands an update lock to the new program; tests make
+	// it fail.
+	updateTransfer = update.TransferLock
+	updateUp       = func(port int) bool { return agentRunning(port) }
+	updateStop     = signalStop
 
 	updateLeave       = leaveService // out of the agent's service (R-177)
 	updateInService   = inService
@@ -326,10 +329,31 @@ func handOver(dir string, cfg config.Config, exe string, f update.Found, oldPID 
 	// The new program has taken over: the locks are its own now. When it
 	// was quick enough to end already there is nothing left to hand over.
 	for _, d := range locks {
-		_ = update.TransferLock(d, os.Getpid(), helper)
+		if err := updateTransfer(d, os.Getpid(), helper); err != nil {
+			return handOverFailed(dir, locks, helper, putBack, err)
+		}
 	}
 	handed = true
 	return nil
+}
+
+// errHandOverUnsettled: the update's locks could not be handed over, and
+// neither program holds them all now. Nothing more is written: the program
+// at the install place stays as it is, and the record is settled when an
+// agent starts next (settleProgress).
+var errHandOverUnsettled = errors.New("the update's locks could not be handed over and are not all this program's; nothing more was changed, the next start of the agent settles it")
+
+// handOverFailed is handOver's end when a lock could not be handed over.
+// The new program does not go on without them all and ends without a
+// change (update-finish, haveLocks). Once it has ended, what it was given
+// is taken back, and only with every lock this program's again is the old
+// program put back. Otherwise nothing is written (#88 review).
+func handOverFailed(dir string, locks []string, helper int, putBack func(string) error, cause error) error {
+	waitFor(func() bool { return !updatePID(helper) }, updateWaitLock+updateHandshake)
+	if updatePID(helper) || haveLocks(locks, updateWaitLock) != nil {
+		return fmt.Errorf("%w (%v)", errHandOverUnsettled, cause)
+	}
+	return putBack("the update's locks could not be handed over: " + cause.Error())
 }
 
 // updateLines are the lines check and setup show about updates: whether
@@ -442,20 +466,12 @@ func updateFinishCmd(dir string, args []string) error {
 		return err
 	}
 	// The old agent hands its locks over as soon as it reads that. Nothing
-	// goes on without them all: another change of the install may hold
-	// one. Then the old program goes back (#88 review).
+	// is changed without them all: another change of the install may hold
+	// one. Only who holds them all puts anything back: the old agent of
+	// 0.7.0 or later takes back what it gave once this program has ended,
+	// and otherwise the next start settles it (#88 review).
 	if err := haveLocks(locks, updateWaitLock); err != nil {
-		reason := "the update's locks were not handed over: " + err.Error()
-		if err := update.Restore(exe, prev, runtime.GOOS); err != nil {
-			return record(update.ProgressFailed, reason+"; putting the old agent back failed: "+err.Error())
-		}
-		shellBack(exe, from)
-		if start && waitFor(func() bool { return oldPID <= 0 || !updatePID(oldPID) }, updateWaitOld) {
-			if why, ok := startAndWatch(dir, cfg.Port, exe); !ok {
-				return record(update.ProgressFailed, reason+"; the old agent did not come up again: "+why)
-			}
-		}
-		return record(update.ProgressRolledBack, reason)
+		return fmt.Errorf("the update's locks were not handed over; nothing was changed: %w", err)
 	}
 	// The old agent ends first: two would fight for the PC's Tailscale node.
 	if oldPID > 0 && !waitFor(func() bool { return !updatePID(oldPID) }, updateWaitOld) && !updateEndStuck(exe, oldPID, service) {

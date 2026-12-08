@@ -301,34 +301,135 @@ func TestUpdateFinishWithoutTheInstallsLockTakesNothingOver(t *testing.T) {
 	}
 }
 
-// R-235: the parent said nothing more after the takeover was said and kept
-// its locks: no trial, the old program goes back, and what the new version
-// may have written goes.
-func TestUpdateFinishWithoutTheLocksGoesBack(t *testing.T) {
-	p := newUpdatePC(t)
-	ld := oldAgentHandsOver(t, p)
-	update.ReleaseLock(p.dir, os.Getpid())
-	parentHandsOver(t, p, ld, true)
-	was, wasBack := updateWaitLock, updateShellBack
-	t.Cleanup(func() { updateWaitLock, updateShellBack = was, wasBack })
-	updateWaitLock = 300 * time.Millisecond
-	backs := 0
-	updateShellBack = func(string, string) error { backs++; return nil }
-	var started []string
-	p.comesUp = func(prog []byte) bool { started = append(started, string(prog)); return true }
-	if err := updateFinishCmd(p.dir, []string{"111", "0.6.7", "0.7.0", "1"}); err != nil {
-		t.Fatal(err)
+// R-239: after the takeover was said the locks are not all this
+// program's: the parent kept them, or another change got the install's
+// while it was handed over. update-finish changes nothing (no trial, no
+// putting back, no removing), says why and ends: only who holds every lock
+// puts anything back.
+func TestUpdateFinishWithoutTheLocksChangesNothing(t *testing.T) {
+	for _, thief := range []bool{false, true} {
+		p := newUpdatePC(t)
+		ld := oldAgentHandsOver(t, p)
+		update.ReleaseLock(p.dir, os.Getpid())
+		parent := parentHandsOver(t, p, ld, true)
+		if thief {
+			// The parent hands over the agent folder's; the install's went
+			// to another change on the way.
+			p.alive[777] = true
+			go func() {
+				for range 400 {
+					if pr, ok := update.ReadProgress(p.dir); ok && pr.State != update.ProgressSwapped {
+						update.TransferLock(ld, parent, 777)
+						update.TransferLock(p.dir, parent, os.Getpid())
+						return
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+			}()
+		}
+		was, wasBack := updateWaitLock, updateShellBack
+		updateWaitLock = 300 * time.Millisecond
+		backs := 0
+		updateShellBack = func(string, string) error { backs++; return nil }
+		err := updateFinishCmd(p.dir, []string{"111", "0.7.0", "0.7.1", "1"})
+		updateWaitLock, updateShellBack = was, wasBack
+		if err == nil || !strings.Contains(err.Error(), "locks") {
+			t.Fatalf("thief %v: %v", thief, err)
+		}
+		if pr, _ := update.ReadProgress(p.dir); pr.State != update.ProgressFinishing {
+			t.Fatalf("thief %v: the record changed: %+v", thief, pr)
+		}
+		if p.program() != "agent 0.5.1" || backs != 0 || p.synced != 0 || len(p.launches) != 0 {
+			t.Fatalf("thief %v: program %q, removed %d, synced %d, launches %q", thief, p.program(), backs, p.synced, p.launches)
+		}
+		if h := update.LockHolder(p.dir); h == os.Getpid() {
+			t.Fatalf("thief %v: the agent folder's lock was kept", thief)
+		}
+		if thief && update.LockHolder(ld) != 777 {
+			t.Fatal("the other change's lock was taken")
+		}
+		update.ReleaseLock(ld, 777)
 	}
-	pr, _ := update.ReadProgress(p.dir)
-	if pr.State != update.ProgressRolledBack || !strings.Contains(pr.Reason, "locks") {
+}
+
+// fakeHelper makes the new program of handOver one that says it takes
+// over and ends at once (pid 900): what happens to the locks is the
+// parent's alone.
+func fakeHelper(p *updatePC) {
+	updateLaunch = func(exe string, args []string, dir, log string) (int, error) {
+		p.mu.Lock()
+		p.launches = append(p.launches, strings.Join(args, " "))
+		p.mu.Unlock()
+		if args[0] == updateFinishArg {
+			update.WriteProgress(dir, update.Progress{From: args[2], To: args[3], State: update.ProgressFinishing, At: updateNow()})
+		}
+		return 900, nil
+	}
+}
+
+// R-239: handing a lock over fails half way (here the agent folder's, a
+// disk error). The parent does not end as if it had: once the new program
+// has ended it takes back what it gave, holds every lock again and puts
+// the old program back.
+func TestHandOverFailingHalfWayPutsBackUnderTheLocks(t *testing.T) {
+	p := newUpdatePC(t)
+	wasSelf, wasTransfer := installedSelf, updateTransfer
+	t.Cleanup(func() { installedSelf, updateTransfer = wasSelf, wasTransfer })
+	installedSelf = func() (string, error) { return p.exe, nil }
+	ld, _ := installLockDir()
+	fakeHelper(p)
+	updateTransfer = func(dir string, from, to int) error {
+		if dir == p.dir {
+			return errors.New("the disk is full")
+		}
+		return update.TransferLock(dir, from, to)
+	}
+	out, err := p.run("now")
+	if err == nil || errors.Is(err, errHandOverUnsettled) {
+		t.Fatalf("now: %v %s", err, out)
+	}
+	if p.program() != "agent 0.5.0" {
+		t.Fatalf("the program is %q", p.program())
+	}
+	if pr, _ := update.ReadProgress(p.dir); pr.State != update.ProgressNotTaken || !strings.Contains(pr.Reason, "handed over") {
 		t.Fatalf("progress: %+v", pr)
 	}
-	if p.program() != "agent 0.5.0" || backs != 1 || p.synced != 0 {
-		t.Fatalf("program %q, removed %d, synced %d", p.program(), backs, p.synced)
+	if update.LockHolder(ld) != 0 || update.LockHolder(p.dir) != 0 {
+		t.Fatal("a lock stays")
 	}
-	// The old agent had ended: only it runs again, the new one never did.
-	if len(started) != 1 || started[0] != "agent 0.5.0" {
-		t.Fatalf("started %q", started)
+}
+
+// R-239: the install's lock went to another change while it was handed
+// over: neither program holds every lock, so nothing more is written. The
+// new program stays in place, and the record is left for the next start.
+func TestHandOverWithTheInstallsLockElsewhereWritesNothing(t *testing.T) {
+	p := newUpdatePC(t)
+	wasSelf, wasTransfer := installedSelf, updateTransfer
+	t.Cleanup(func() { installedSelf, updateTransfer = wasSelf, wasTransfer })
+	installedSelf = func() (string, error) { return p.exe, nil }
+	ld, _ := installLockDir()
+	fakeHelper(p)
+	p.alive[777] = true
+	updateTransfer = func(dir string, from, to int) error {
+		if dir == ld {
+			update.TransferLock(dir, from, 777)
+			return update.ErrBusy
+		}
+		return update.TransferLock(dir, from, to)
+	}
+	t.Cleanup(func() { update.ReleaseLock(ld, 777) })
+	_, err := p.run("now")
+	if !errors.Is(err, errHandOverUnsettled) {
+		t.Fatalf("now: %v", err)
+	}
+	if p.program() != "agent 0.5.1" {
+		t.Fatalf("written without the install's lock: the program is %q", p.program())
+	}
+	if pr, _ := update.ReadProgress(p.dir); pr.State != update.ProgressFinishing {
+		t.Fatalf("the record changed: %+v", pr)
+	}
+	if update.LockHolder(ld) != 777 || update.LockHolder(p.dir) != 0 {
+		t.Fatalf("locks: install %d, agent folder %d", update.LockHolder(ld), update.LockHolder(p.dir))
 	}
 }
 
