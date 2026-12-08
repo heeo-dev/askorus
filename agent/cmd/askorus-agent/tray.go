@@ -111,6 +111,9 @@ type trayHost struct {
 	// (PR-5), so the first icon says it runs when the setup is done.
 	announce bool
 
+	// up: an icon runs now (/v1/info's desktop.tray, decision S).
+	up atomic.Bool
+
 	mu        sync.Mutex
 	busy      map[string]bool // requests being carried out, by Do
 	lastCheck time.Time       // when the last update-check was taken
@@ -199,6 +202,7 @@ func (h *trayHost) run(ctx context.Context) {
 			child.Stop()
 			child, lines = nil, nil
 		}
+		h.up.Store(false)
 		unanswered()
 	}
 	// notify sends m; answer waits for the icon's answer.
@@ -273,6 +277,7 @@ func (h *trayHost) run(ctx context.Context) {
 				next = h.now().Add(trayRetry)
 			} else {
 				child, lines, last = c, c.Lines(), nil
+				h.up.Store(true)
 				h.logger.Info("tray: icon started", "pid", c.PID())
 				send(true)
 				// The setup window opens by itself when the agent starts
@@ -335,11 +340,13 @@ func (h *trayHost) run(ctx context.Context) {
 			if child.NoScreen() {
 				h.logger.Info("tray: no screen in this session; no icon")
 				child, lines, gaveUp = nil, nil, true
+				h.up.Store(false)
 				unanswered()
 				continue
 			}
 			h.logger.Warn("tray: the icon ended", "pid", child.PID())
 			child, lines = nil, nil
+			h.up.Store(false)
 			unanswered()
 			deaths = append(deaths, now)
 			for len(deaths) > 0 && now.Sub(deaths[0]) > trayDeathWindow {

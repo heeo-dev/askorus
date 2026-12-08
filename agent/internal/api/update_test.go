@@ -127,12 +127,17 @@ func TestPostUpdate(t *testing.T) {
 		{ErrUpdateChanged, http.StatusConflict, CodeUpdateChanged},
 		{ErrUpdateRunning, http.StatusConflict, CodeUpdateRunning},
 		{errors.New("GitHub did not answer"), http.StatusBadGateway, CodeUpdateCheckFailed},
+		// R-256: words with the PC's paths stay on the PC.
+		{errors.New(`rename C:\Users\someone\AppData\Local\Programs\Askorus\askorus-agent.exe: denied`), http.StatusBadGateway, CodeUpdateCheckFailed},
 	}
 	for _, c := range cases {
 		u.err = c.err
 		w := e.doBody("POST", "/v1/update", `{"version":"0.5.1"}`)
 		if w.Code != c.status || errCode(t, w) != c.code {
 			t.Errorf("%v: %d %s", c.err, w.Code, w.Body)
+		}
+		if strings.Contains(w.Body.String(), "someone") || strings.Contains(w.Body.String(), "GitHub did not answer") {
+			t.Errorf("the phone got the error's own words: %s", w.Body)
 		}
 	}
 }
@@ -159,5 +164,23 @@ func TestHoldRefusesNewWork(t *testing.T) {
 	// Nothing runs, so waiting ends at once.
 	if err := e.srv.WaitIdle(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// R-253: /v1/info says desktop.tray while the taskbar icon runs (#59,
+// decision S); without it, and on an agent without the option, desktop is
+// left out, so the phone keeps the terminal words.
+func TestInfoSaysDesktop(t *testing.T) {
+	var tray *DesktopInfo
+	e := newEnv(t, fakeAdapter{}, func(o *Options) { o.Desktop = func() *DesktopInfo { return tray } })
+	if _, body := infoOf(t, e); strings.Contains(body, `"desktop"`) {
+		t.Fatalf("no icon: %s", body)
+	}
+	tray = &DesktopInfo{Tray: true}
+	if info, body := infoOf(t, e); info.Desktop == nil || !info.Desktop.Tray || !strings.Contains(body, `"desktop":{"tray":true}`) {
+		t.Fatalf("icon: %s", body)
+	}
+	if _, body := infoOf(t, newEnv(t, fakeAdapter{}, nil)); strings.Contains(body, `"desktop"`) {
+		t.Fatalf("no option: %s", body)
 	}
 }

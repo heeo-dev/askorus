@@ -10,7 +10,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { agentName, aiGuideUrl, loginDay, noticeIsNote, noticeText, supportedAIs } from '@/api/agents';
+import { agentName, aiGuideUrl, loginDay, noticeIsNote, noticeText, onTray, supportedAIs, trayKey } from '@/api/agents';
 import { type AdapterInfo, type Info, tiers } from '@/api/types';
 import { modelLabel } from '@/ask/models';
 import { type AskPrefs, defaultAskPrefs, loadAskPrefs, saveAskPrefs, toggleOff } from '@/ask/prefs';
@@ -37,10 +37,10 @@ const canAnswer = (a: AdapterInfo) => a.available && a.capabilities.includes('as
 const signedOut = (a: AdapterInfo) => (a.notices ?? []).some((n) => n.endsWith('_signed_out'));
 
 /** statusLine is the row's second line: version, sign-in, and the usage left when the AI says. */
-export function statusLine(a: AdapterInfo): { text: string; bad: boolean } {
+export function statusLine(a: AdapterInfo, tray = false): { text: string; bad: boolean } {
   if (!a.available) {
     const n = a.notices?.[0];
-    return { text: n ? noticeText(n, a) : t('ais.notReady'), bad: true };
+    return { text: n ? noticeText(n, a, tray) : t('ais.notReady'), bad: true };
   }
   const parts = [a.version ?? ''];
   const out = signedOut(a);
@@ -142,7 +142,7 @@ export default function ManageAIs() {
             <SectionLabel text={current ? t('ais.foundOn', { pc: current.name }) : t('ais.found')} />
             <Group>
               {found.map((a) => {
-                const st = statusLine(a);
+                const st = statusLine(a, onTray(info));
                 // The usage under it (#20): every window, when the AI is signed in and says.
                 const windows = signedOut(a) ? [] : byWindow(a.usage ?? []);
                 const on = !ask.off.includes(a.agent);
@@ -188,7 +188,7 @@ export default function ManageAIs() {
         {info ? (
           <View style={s.notes}>
             <Text style={s.caption}>{t('ais.noteOff')}</Text>
-            <Text style={s.caption}>{t('ais.noteAdd')}</Text>
+            <Text style={s.caption}>{t(trayKey('ais.noteAdd', onTray(info)) as MessageKey)}</Text>
           </View>
         ) : null}
       </ScrollView>

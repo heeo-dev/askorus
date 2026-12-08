@@ -468,6 +468,7 @@ func selfInstall(exe, target string, autostart, onPath bool, ui clickUI) (partly
 		return nil, err
 	}
 	defer unlock()
+	cleanRemoved()
 	folder := filepath.Dir(target)
 	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
 		return nil, fail("%s is there already", "%s가 이미 있습니다", target)
@@ -759,6 +760,11 @@ func errAgentDirInInstall(dir string) error {
 	return fail("the agent folder %s and the install folder hold one another", "에이전트 폴더 %s와 설치 폴더가 서로를 담고 있습니다", dir)
 }
 
+// errUninstallUIElevated: Settings › Apps' uninstall was started as
+// administrator (Run as administrator on the uninstall command).
+var errUninstallUIElevated = fail("it was started as administrator. Uninstall Askorus again from Settings › Apps, not as administrator",
+	"관리자 권한으로 시작했습니다. 설정 › 앱에서 다시 제거하세요(관리자 권한으로 실행 말고)")
+
 // uninstallUICmd is Settings › Apps' uninstall (decision M). It changes
 // nothing unless this program is the installed agent, its agent folder and
 // the install folder do not hold each other (where they really are) and,
@@ -774,6 +780,11 @@ func uninstallUICmd(dir string) error {
 	refuse := func(err error) error {
 		ui.say(tray.SayUninstallRefused, true, errText(ui.lang, err))
 		return nil
+	}
+	// As administrator nothing is looked at or changed (security check
+	// after #89): the window says to uninstall from Settings › Apps again.
+	if uninstallElevated() {
+		return refuse(errUninstallUIElevated)
 	}
 	check := func(all bool) (string, error) {
 		target, err := installedSelf()
@@ -911,6 +922,22 @@ var (
 	removeEntryLast = removeEntryOwned
 )
 
+// removedPrefix names the program an uninstall moved to the temp folder
+// (removeInstall): it still runs then, so it cannot delete itself.
+const removedPrefix = "askorus-agent-removed-"
+
+// cleanRemoved deletes the programs earlier uninstalls left in the temp
+// folder, at the next serve or install (security check after #89). One
+// still running (an uninstall that has not ended) stays for the next time.
+func cleanRemoved() {
+	found, _ := filepath.Glob(filepath.Join(os.TempDir(), removedPrefix+"*.exe"))
+	for _, p := range found {
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() {
+			_ = os.Remove(p)
+		}
+	}
+}
+
 // removeInstall moves the program at exe out of its folder (a running
 // program can be renamed on its volume, #35) and deletes the folder. When
 // the temp folder is on another volume the move fails and nothing is
@@ -924,7 +951,7 @@ func removeInstall(exe, dir string) error {
 	if overlap(dir, folder) {
 		return errAgentDirInInstall(dir)
 	}
-	gone := filepath.Join(os.TempDir(), fmt.Sprintf("askorus-agent-removed-%d.exe", time.Now().UnixNano()))
+	gone := filepath.Join(os.TempDir(), fmt.Sprintf("%s%d.exe", removedPrefix, time.Now().UnixNano()))
 	if err := moveAside(exe, gone); err != nil {
 		return err
 	}

@@ -30,8 +30,10 @@ type Result struct {
 }
 
 var (
-	ErrNotFound    = errors.New("claude executable not found")
-	ErrScript      = errors.New("claude must be an executable, not a shell script")
+	ErrNotFound = errors.New("claude executable not found")
+	// ErrScript: the setting names a script, or only claude.cmd is on
+	// PATH. The same error as the other AIs' (proc.ErrScript).
+	ErrScript      = proc.ErrScript
 	ErrArgRejected = errors.New("argument not allowed")
 )
 
@@ -41,19 +43,20 @@ const (
 	maxStderr      = 64 << 10
 )
 
-// NewRunner finds claude: exe if given, otherwise "claude" on PATH.
-// Scripts such as claude.cmd are refused because Windows would run them
-// through cmd.exe.
+// NewRunner finds claude: exe if given, otherwise as the other AIs are
+// found (proc.LookExe: on Windows claude.exe on PATH, never claude.cmd; on
+// macOS and Linux PATH, then the folders Claude Code's own installer
+// uses, #52). The file is checked as theirs is (proc.CheckExe): an
+// existing executable, not a script that Windows would run through
+// cmd.exe (security check after #89).
 func NewRunner(exe string) (*Runner, error) {
 	if exe == "" {
-		p, err := exec.LookPath("claude")
-		if err != nil {
-			// Not on PATH: where Claude Code's own installer puts it on macOS and Linux (#52).
-			usual, ok := proc.LookUsual("claude")
-			if !ok {
-				return nil, ErrNotFound
-			}
-			p = usual
+		p, _, err := proc.LookExe("claude")
+		switch {
+		case errors.Is(err, proc.ErrScript):
+			return nil, ErrScript
+		case err != nil:
+			return nil, ErrNotFound
 		}
 		exe = p
 	}
@@ -61,9 +64,8 @@ func NewRunner(exe string) (*Runner, error) {
 	if err != nil {
 		return nil, err
 	}
-	switch strings.ToLower(filepath.Ext(exe)) {
-	case ".cmd", ".bat", ".ps1", ".sh", ".vbs", ".js":
-		return nil, ErrScript
+	if err := proc.CheckExe(exe); err != nil {
+		return nil, err
 	}
 	return &Runner{exe: exe, timeout: defaultTimeout}, nil
 }
@@ -157,6 +159,11 @@ func (r *Runner) Run(ctx context.Context, dir string, args ...string) (Result, e
 // RunFor is Run with its own time limit.
 func (r *Runner) RunFor(ctx context.Context, timeout time.Duration, dir string, args ...string) (Result, error) {
 	if err := checkArgs(args); err != nil {
+		return Result{}, err
+	}
+	// Checked at every run, as proc.Run does for the other AIs: the file
+	// found at start may have been swapped for a script meanwhile.
+	if err := proc.CheckExe(r.exe); err != nil {
 		return Result{}, err
 	}
 	if dir != "" {

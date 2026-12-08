@@ -477,6 +477,15 @@ func uninstallCmd(dir string, args []string, in io.Reader, out io.Writer) error 
 // held says the caller holds the install's lock (Settings › Apps).
 type uninstallOpts struct{ all, yes, held bool }
 
+// uninstallElevated says this program runs as administrator. Uninstall
+// refuses then, as serve and the click install do: Askorus is installed
+// and runs with normal rights, and so it is removed. Replaced in tests.
+var uninstallElevated = claude.SelfElevated
+
+// errUninstallElevated: uninstall was started as administrator.
+var errUninstallElevated = fail("refusing to uninstall as administrator: Askorus is installed and runs with normal rights, and so it is removed. Run it from a normal terminal",
+	"관리자 권한으로는 제거하지 않습니다. Askorus는 일반 권한으로 설치하고 돌므로 제거도 일반 권한으로 합니다. 일반 터미널에서 실행하세요")
+
 // errChangeBusy: another change to this agent's install holds the lock.
 var errChangeBusy = fail("an update, an install or an uninstall of this agent is under way; try again when it has ended",
 	"이 에이전트의 업데이트, 설치나 제거가 진행 중입니다. 끝난 뒤 다시 하세요")
@@ -486,6 +495,9 @@ var errChangeBusy = fail("an update, an install or an uninstall of this agent is
 // never runs with an update, an install, shell-sync or another uninstall
 // (#88 review).
 func uninstallRun(dir string, o uninstallOpts, in io.Reader, out io.Writer) error {
+	if uninstallElevated() {
+		return errUninstallElevated
+	}
 	// The folder -all deletes in is checked before anything is changed: it
 	// can be any folder ASKORUS_AGENT_DIR names (#88 review).
 	if o.all {

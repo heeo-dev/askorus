@@ -136,6 +136,9 @@ type Options struct {
 	// Updater takes agent updates from phones (#35, update.go). Nil: no
 	// update field in /v1/info and no /v1/update.
 	Updater Updater
+	// Desktop is what the PC's own screen offers now (#59, decision S):
+	// nil or a nil answer leaves desktop out of /v1/info.
+	Desktop func() *DesktopInfo
 }
 
 // Server serves /v1.
@@ -453,6 +456,17 @@ type InfoResponse struct {
 	// Attachments is there when the agent takes photos with a question
 	// (#14): the phone offers the + button only then.
 	Attachments *AttachmentsInfo `json:"attachments,omitempty"`
+	// Desktop is there when the PC's own screen has something of the
+	// agent's (#59, decision S): the phone then points to it instead of
+	// a terminal. An older agent, and one without it, leave it out.
+	Desktop *DesktopInfo `json:"desktop,omitempty"`
+}
+
+// DesktopInfo is what the agent shows on the PC's own screen.
+type DesktopInfo struct {
+	// Tray: the taskbar icon runs, with its setup window (Windows): AIs
+	// are installed and signed in there, and the agent updated from it.
+	Tray bool `json:"tray"`
 }
 
 // PairingInfo says what the agent's pairing can do beyond the QR code.
@@ -483,6 +497,9 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.o.Pairer != nil {
 		resp.Pairing = &PairingInfo{Approve: true}
+	}
+	if s.o.Desktop != nil {
+		resp.Desktop = s.o.Desktop()
 	}
 	if u := s.updateInfo(r); u != nil {
 		resp.Update = u

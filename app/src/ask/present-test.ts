@@ -288,3 +288,28 @@ test('without a combined answer there is no step; before a snapshot the turn say
   expect(steps(turn({ compare: { synth: undefined }, snap: comparison({ running: true }) }), info())).toEqual([]);
   expect(steps(turn({ compare: null }), info())).toEqual([]);
 });
+
+// R-253 (#59, decision S): on a PC whose Askorus icon runs, a signed-out AI
+// says to sign in from its setup window; Antigravity, which the window does
+// not sign in, and a PC that leaves desktop out keep the terminal.
+test('a signed-out AI on a PC with the Askorus icon points to its setup window (#59)', () => {
+  const out = { code: 'ai_signed_out', message: 'codex login' };
+  expect(partError(out, true)).toBe("This AI isn't signed in on the PC. Open setup from the Askorus icon on the PC, sign in, then ask again.");
+  expect(partError(out)).toBe("This AI isn't signed in on the PC. Run codex login in a terminal on the PC, then ask again.");
+  // A hint keeps its own words.
+  expect(partError({ ...out, hint: 'mac_keychain' }, true)).toContain('askorus-agent shutdown');
+  // Other failures have no tray words.
+  expect(partError({ code: 'ai_usage_limit' }, true)).toBe("This AI reached its plan's usage limit for now. Ask it again later.");
+  const failed = { ...turn({ parts: [part('codex', { status: 'failed', error: out }), part('agy', { status: 'failed', error: { code: 'ai_signed_out', message: 'agy' } })] }), agents: ['codex', 'agy'] };
+  const tray = { ...info(), desktop: { tray: true } };
+  expect(partViews(failed, 0, tray).map((v) => v.error)).toEqual([
+    "This AI isn't signed in on the PC. Open setup from the Askorus icon on the PC, sign in, then ask again.",
+    "This AI isn't signed in on the PC. Run agy in a terminal on the PC, then ask again.",
+  ]);
+  expect(partViews(failed, 0, info()).map((v) => v.error)).toEqual([
+    "This AI isn't signed in on the PC. Run codex login in a terminal on the PC, then ask again.",
+    "This AI isn't signed in on the PC. Run agy in a terminal on the PC, then ask again.",
+  ]);
+  setLang('ko');
+  expect(partError(out, true)).toBe('PC에서 이 AI에 로그인되어 있지 않습니다. PC의 Askorus 아이콘에서 설정 도우미를 열어 로그인한 뒤 다시 물어보세요.');
+});

@@ -155,6 +155,12 @@ export type Info = {
   attachments?: { maxCount: number; maxBytes: number; types: string[] };
   /** The agent takes updates from phones (#35); an older agent leaves it out, and the phone offers no update button. */
   update?: UpdateInfo;
+  /**
+   * What the PC's own screen offers now (#59, decision S): tray, its taskbar
+   * icon runs with the setup window. An older agent, or a PC without the
+   * icon running, leaves it out, and the phone says to use a terminal.
+   */
+  desktop?: { tray: boolean };
 };
 
 /**

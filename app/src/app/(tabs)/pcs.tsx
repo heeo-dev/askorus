@@ -13,7 +13,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { noticeText } from '@/api/agents';
+import { noticeText, onTray } from '@/api/agents';
 import type { AgentClient } from '@/api/client';
 import type { Folder, Session, UpdateInfo } from '@/api/types';
 import { pcDetail } from '@/connections/label';
@@ -167,7 +167,7 @@ function Sessions({ conn, detail, onPick }: { conn: Connection; detail: string; 
       // Only the AIs whose sessions this list shows; one that only
       // answers questions is reported in the connection check.
       // Kept as words: a sign-in that ends soon carries its day (#60).
-      setNotices(i.agents.filter((a) => a.capabilities.includes('list')).flatMap((a) => (a.notices ?? []).map((n) => noticeText(n, a))));
+      setNotices(i.agents.filter((a) => a.capabilities.includes('list')).flatMap((a) => (a.notices ?? []).map((n) => noticeText(n, a, onTray(i)))));
     } catch (e) {
       setInfo({ state: 'error', cause: cause(e) });
       setCaps([]);

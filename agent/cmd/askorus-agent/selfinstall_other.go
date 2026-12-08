@@ -24,6 +24,9 @@ func uninstallShell() error { return nil }
 
 func startFromClick(string, int) bool { return false }
 
+// cleanRemoved: only Windows' uninstall leaves its program in the temp folder.
+func cleanRemoved() {}
+
 func clickFailed(error) bool { return false }
 
 // autostartRemoveOwn is autostartRemove: the launch agent and the systemd

@@ -304,3 +304,27 @@ func TestUninstallDeletesNothingThroughAMediaLink(t *testing.T) {
 		}
 	}
 }
+
+// R-255 (security check after #89): uninstall as administrator refuses
+// before it asks or changes anything, also with -yes -all.
+func TestUninstallRefusesAsAdministrator(t *testing.T) {
+	was := uninstallElevated
+	t.Cleanup(func() { uninstallElevated = was })
+	uninstallElevated = func() bool { return true }
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "agent.json"), []byte(`{"port": 8799}`), 0o600)
+	os.WriteFile(filepath.Join(dir, devices.FileName), []byte("[]\n"), 0o600)
+	var out bytes.Buffer
+	err := uninstallCmd(dir, []string{"-yes", "-all"}, strings.NewReader(""), &out)
+	if err == nil || err.Error() != errUninstallElevated.Error() {
+		t.Fatalf("err = %v", err)
+	}
+	for _, f := range []string{"agent.json", devices.FileName} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("%s went", f)
+		}
+	}
+	if out.Len() != 0 {
+		t.Errorf("said %q", out.String())
+	}
+}

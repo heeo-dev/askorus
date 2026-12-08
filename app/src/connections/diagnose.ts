@@ -2,7 +2,7 @@
 // reach the PC, does the PC still know this phone, is Claude Code there.
 
 import { agentBehind, appVersion } from '../api/agentUpdate';
-import { agentName, noticeIsNote, noticeText, signInNotice } from '../api/agents';
+import { agentName, noticeIsNote, noticeText, onTray, signInNotice, trayKey } from '../api/agents';
 import type { AgentClient } from '../api/client';
 import { errorText, type MessageKey, t } from '../i18n';
 import { cause, causesToCheck } from './reach';
@@ -59,13 +59,15 @@ export async function diagnose(client: AgentClient): Promise<Check[]> {
   // Older than this app (11-18): it still works, but the new features wait for it.
   const app = appVersion();
   if (agentBehind(info.version, app)) out.push({ ok: true, note: true, text: t('diag.agentBehind', { want: app }) });
+  // A PC whose Askorus icon runs: its setup window installs and signs in (#59).
+  const tray = onTray(info);
   for (const a of info.agents) {
     const name = agentName(a.agent);
     if (a.agent === 'claude') {
       out.push(
         a.available
           ? { ok: true, text: t('diag.claude', { version: a.version ?? '?' }) }
-          : { ok: false, ai: true, text: t('notice.claude_not_found') },
+          : { ok: false, ai: true, text: noticeText('claude_not_found', a, tray) },
       );
     } else if (a.available) {
       out.push({ ok: true, text: t('diag.askAgent', { name, version: a.version ?? '?' }) });
@@ -74,16 +76,18 @@ export async function diagnose(client: AgentClient): Promise<Check[]> {
       // its version check failed): a note either way, with the reason.
       const notices = a.notices ?? [];
       const missing = notices.every((n) => n === `${a.agent}_not_found`);
-      out.push({ ok: true, note: true, ai: true, text: t(missing ? 'diag.askAgentMissing' : 'diag.askAgentBroken', { name }) });
+      const say = missing ? trayKey('diag.askAgentMissing', tray) : 'diag.askAgentBroken';
+      out.push({ ok: true, note: true, ai: true, text: t(say as MessageKey, { name }) });
       for (const n of missing ? [] : notices) {
-        out.push({ ok: true, note: true, ai: true, text: noticeText(n, a) });
+        out.push({ ok: true, note: true, ai: true, text: noticeText(n, a, tray) });
       }
       continue;
     }
     // A signed-out AI is a failure; a sign-in that ends soon is a note (#60).
     for (const n of a.notices ?? []) {
       const ai = signInNotice(n);
-      out.push(noticeIsNote(n) ? { ok: true, note: true, ai, text: noticeText(n, a) } : { ok: false, ai, text: noticeText(n, a) });
+      const text = noticeText(n, a, tray);
+      out.push(noticeIsNote(n) ? { ok: true, note: true, ai, text } : { ok: false, ai, text });
     }
   }
   return out;

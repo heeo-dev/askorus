@@ -10,7 +10,7 @@
 //   ('opencode-go/') everywhere.
 // - R-40 every accessibility value is an object (rowValue).
 
-import { agentName } from '@/api/agents';
+import { agentName, onTray, trayKey } from '@/api/agents';
 import { AgentError } from '@/api/client';
 import type { Comparison, Info, RunPart } from '@/api/types';
 import { compareState, synthState } from '@/ask/compare';
@@ -36,7 +36,7 @@ export function whenAgain(iso?: string, now = new Date()): string {
 }
 
 /** partError explains why an AI gave no answer; the AI's own message follows. */
-export function partError(e: { code: string; message?: string; hint?: string }): string {
+export function partError(e: { code: string; message?: string; hint?: string }, tray = false): string {
   // ai_free_limit carries when the free models work again, not words;
   // ai_usage_limit (#20) when the plan's limit refreshes.
   if (e.code === 'ai_free_limit') {
@@ -49,7 +49,8 @@ export function partError(e: { code: string; message?: string; hint?: string }):
   }
   // A failure the PC gives a hint for has words of its own (#62).
   const hinted = e.hint ? `ask.error.${e.code}_${e.hint}` : '';
-  const askKey = hinted && has(hinted) ? hinted : `ask.error.${e.code}`;
+  // On a PC whose Askorus icon runs, its setup window signs the AI in (#59).
+  const askKey = hinted && has(hinted) ? hinted : trayKey(`ask.error.${e.code}`, tray);
   const key = `error.${e.code}`;
   // ai_signed_out (#60) carries the command that signs the AI in on the PC.
   const base = has(askKey)
@@ -142,7 +143,8 @@ export function partViews(turn: Turn, now: number, info?: Info | null): PartView
       part: p,
     };
     // No answer and no reason from the PC (the run could not be followed): the turn's error says why.
-    if (state === 'failed') v.error = p.error ? partError(p.error) : t('compare.tab.failed');
+    // The setup window starts every AI's sign-in but Antigravity's (#59).
+    if (state === 'failed') v.error = p.error ? partError(p.error, onTray(info) && p.agent !== 'agy') : t('compare.tab.failed');
     const made = madeOf(turn, p.agent);
     if (made.length) v.made = made;
     // An answer of pictures only (R-166) says so where its text would be.

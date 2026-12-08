@@ -62,13 +62,14 @@ func LoadState(dir string) (State, error) {
 	return s, nil
 }
 
-// SaveState writes update.json.
+// SaveState writes update.json, put on the disk before it replaces the
+// old one (as the update's record, #72).
 func SaveState(dir string, s State) error {
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
-	return config.WriteFileAtomic(filepath.Join(dir, stateFile), append(b, '\n'))
+	return config.WriteFileDurable(filepath.Join(dir, stateFile), append(b, '\n'))
 }
 
 // Fetcher is what a check needs of a Source.

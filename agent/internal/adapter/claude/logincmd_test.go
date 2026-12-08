@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -12,6 +13,7 @@ import (
 // argument array; a claude that was not found, or only as a script, has none.
 func TestLoginCommand(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "claude.exe")
+	os.WriteFile(exe, []byte("MZ"), 0o755) // found only when it is there (R-258)
 	var a core.Adapter = New(Options{ClaudeDir: t.TempDir(), ClaudePath: exe})
 	ls, ok := a.(core.LoginStarter)
 	if !ok {

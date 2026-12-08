@@ -32,7 +32,7 @@ WHAT YOU NEED
 - The PC agent, askorus-agent. Where to get it and how to set it up is on the app's first screen and on GitHub.
 
 GETTING STARTED
-1. Install the PC agent with one line (shown in the app and on GitHub) and sign the PC in to Tailscale with the link it shows.
+1. Install the PC agent (shown in the app and on GitHub; on Windows, double-click it) and sign the PC in to Tailscale.
 2. Sign in to Tailscale in the app with the same account.
 3. Tap your PC in the list and allow the phone once on the PC.
 
@@ -52,6 +52,7 @@ FEATURES
 - Pick the model and how hard each AI thinks
 - See how much of each AI's plan is left, from any screen
 - Update the PC agent from the app
+- On Windows, no terminal: a taskbar icon and setup window
 - Your history stays on your phone
 - For developers: see, start and continue the Claude Code sessions on your own PC from your phone
 - English and Korean, light and dark

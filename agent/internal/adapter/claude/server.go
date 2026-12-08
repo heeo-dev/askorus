@@ -235,8 +235,15 @@ func (ss *servers) supervise(s *server) {
 			})
 			return
 		}
-		msg := serverEnded
-		if err != nil {
+		msg, logMsg := serverEnded, ""
+		var se startError
+		switch {
+		case errors.As(err, &se):
+			// Its words name claude's path, in the user's folder: the
+			// phone gets fixed words, agent.log the error (as R-256).
+			msg += " (" + serverNotStarted + ")"
+			logMsg = serverEnded + " (" + err.Error() + ")"
+		case err != nil:
 			msg += " (" + err.Error() + ")"
 		}
 		if detail != "" {
@@ -245,7 +252,7 @@ func (ss *servers) supervise(s *server) {
 		wait := ss.backoff[min(restarts, len(ss.backoff)-1)]
 		restarts++
 		s.set(func(st *core.ServeStatus) {
-			*st = core.ServeStatus{State: core.ServeFailed, Since: ss.now().UTC(), Restarts: restarts, Error: msg, Capacity: s.opts.Capacity}
+			*st = core.ServeStatus{State: core.ServeFailed, Since: ss.now().UTC(), Restarts: restarts, Error: msg, LogError: logMsg, Capacity: s.opts.Capacity}
 		})
 		select {
 		case <-s.stop:
@@ -260,7 +267,7 @@ func (ss *servers) supervise(s *server) {
 func (ss *servers) runOnce(s *server) error {
 	exe, err := ss.exe()
 	if err != nil {
-		return err
+		return startError{err}
 	}
 	args := []string{"remote-control", "--name", s.opts.Name, "--spawn", s.opts.Spawn, "--capacity", strconv.Itoa(s.opts.Capacity)}
 	if err := checkArgs(args); err != nil {
@@ -271,7 +278,7 @@ func (ss *servers) runOnce(s *server) error {
 	}
 	p, err := ss.start(exe, s.folder, args)
 	if err != nil {
-		return err
+		return startError{err}
 	}
 	s.mu.Lock()
 	s.proc = p
@@ -600,11 +607,26 @@ func tailString(s string, n int) string {
 // What follows it after ": " is the last lines of its screen.
 const serverEnded = "the server ended"
 
+// serverNotStarted is what the phone gets when claude could not be
+// started (found, checked or run): the error itself goes to agent.log.
+const serverNotStarted = "claude could not be started; agent.log on the PC says why"
+
+// startError is an error of starting claude for a folder server. Its
+// words can carry claude's path (CheckExe, the start), so they go to the
+// log only.
+type startError struct{ err error }
+
+func (e startError) Error() string { return e.err.Error() }
+func (e startError) Unwrap() error { return e.err }
+
 // ServeLogReason is what agent.log says about a folder server's state
 // (R-102, #44). The status the phone gets ends with the last lines of the
 // server's screen, and a screen can show a session's name, which may be
 // words from a conversation. The log keeps the reason without the screen.
 func ServeLogReason(st core.ServeStatus) string {
+	if st.LogError != "" {
+		return st.LogError
+	}
 	if st.State == core.ServeFailed && strings.HasPrefix(st.Error, serverEnded) {
 		rest := st.Error[len(serverEnded):]
 		if strings.HasPrefix(rest, " (") {

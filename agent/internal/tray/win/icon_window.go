@@ -127,6 +127,9 @@ func Run(in io.Reader, out io.Writer, logf func(format string, args ...any)) err
 		defer close(done)
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
+		// The classes go with the icon, so that a later Run in the same
+		// process (the UI tests one after another) registers them again.
+		defer unregisterClasses()
 		if err := ic.open(); err != nil {
 			ready <- err
 			return
@@ -198,12 +201,22 @@ func (ic *Icon) open() error {
 		Brush: colorWindow + 1, Cursor: user("LoadCursorW", 0, 32512), Icon: user("LoadIconW", instance(), 1)}
 	hcls.Size = uint32(unsafe.Sizeof(hcls))
 	if user("RegisterClassExW", uintptr(unsafe.Pointer(&hcls))) == 0 {
+		user("DestroyWindow", ic.hwnd)
 		return errors.New("RegisterClassEx failed for the setup window")
 	}
 	tc := utf16p("TaskbarCreated")
 	ic.taskbarCreated = user("RegisterWindowMessageW", uintptr(unsafe.Pointer(tc)))
 	ic.icons = makeIcons(ic.iconSize())
 	return nil
+}
+
+// unregisterClasses takes back the icon's and the setup window's classes,
+// once their windows are gone (a class with a window stays). Without it a
+// second Run in one process failed at RegisterClassEx and ended at once.
+func unregisterClasses() {
+	for _, c := range []string{helperClass, className} {
+		user("UnregisterClassW", uintptr(unsafe.Pointer(utf16p(c))), instance())
+	}
 }
 
 // iconSize is the small icon size at the window's DPI.

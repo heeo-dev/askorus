@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +54,10 @@ func TestOffScreenSignIn(t *testing.T) {
 	old := startOffScreen
 	startOffScreen = func() bool { return off }
 	t.Cleanup(func() { startOffScreen = old })
-	note, ok := startSignInNote("claude-for-the-test")
+	// A claude that is there: one named but missing is not found (R-258).
+	fake := filepath.Join(t.TempDir(), "claude.exe")
+	os.WriteFile(fake, []byte("MZ"), 0o755)
+	note, ok := startSignInNote(fake)
 	if !ok || !strings.Contains(note.String(), "askorus-agent shutdown") || !strings.Contains(note.String(), "askorus-agent start") || !strings.Contains(note.String(), "키체인") {
 		t.Errorf("start off screen: %v %q", ok, note.String())
 	}
@@ -60,7 +65,7 @@ func TestOffScreenSignIn(t *testing.T) {
 		t.Errorf("start note has a long dash: %q", note.String())
 	}
 	off = false
-	if _, ok := startSignInNote("claude-for-the-test"); ok {
+	if _, ok := startSignInNote(fake); ok {
 		t.Error("start on the screen added the note")
 	}
 	// No Claude Code on this PC: nothing to say about its sign-in.

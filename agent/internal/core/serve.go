@@ -46,4 +46,7 @@ type ServeStatus struct {
 	Capacity      int       `json:"capacity,omitempty"`
 	Restarts      int       `json:"restarts,omitempty"`
 	Error         string    `json:"error,omitempty"`
+	// LogError is what agent.log says in place of Error when it says more
+	// than the phone gets (a path on the PC). Never sent.
+	LogError string `json:"-"`
 }
