@@ -18,7 +18,7 @@ func TestTrayToldOnce(t *testing.T) {
 	now := time.Now()
 	update.WriteProgress(dir, update.Progress{From: "0.7.0", To: "0.7.1", State: update.ProgressDone, At: now.Add(-time.Minute)})
 	s := tray.Snapshot{Lang: tray.LangEn, Now: now, Tailnet: tray.Tailnet{SignedIn: true, KeyExpiry: now.Add(3 * 24 * time.Hour)},
-		Update: tray.Update{Current: "0.7.1", Latest: "0.7.2", Newer: true}}
+		Update: tray.Update{On: true, Can: true, Current: "0.7.1", Latest: "0.7.2", Newer: true}}
 	d := &trayDeps{dir: dir}
 	first := d.due(s)
 	if len(first) != 3 {
@@ -57,7 +57,7 @@ func TestTrayHostTellsDue(t *testing.T) {
 		h.due = d.due
 		h.snapshot = func() tray.Snapshot {
 			return tray.Snapshot{Lang: tray.LangEn, SetupDone: true, Now: time.Now(),
-				Update: tray.Update{Current: "1.0.0", Latest: "1.0.1", Newer: true}}
+				Update: tray.Update{On: true, Can: true, Current: "1.0.0", Latest: "1.0.1", Newer: true}}
 		}
 	})
 	c := r.next(t)
@@ -71,5 +71,16 @@ func TestTrayHostTellsDue(t *testing.T) {
 	c2.state(t)
 	if got := c2.notes(300 * time.Millisecond); len(got) != 0 {
 		t.Fatalf("the icon started again: %+v", got)
+	}
+}
+
+// The record is the agent's own file: uninstall -all deletes it, and a
+// copy being written too (self-install test 'uninstall-ui with the
+// settings').
+func TestTrayToldIsAnAgentFile(t *testing.T) {
+	for _, name := range []string{trayToldFile, "." + trayToldFile + ".123"} {
+		if file, _ := agentFile(name); !file {
+			t.Errorf("%s is not an agent file", name)
+		}
 	}
 }

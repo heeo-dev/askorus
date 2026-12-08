@@ -122,7 +122,8 @@ func Due(s Snapshot, w Watch, seen Seen) ([]Notice, Seen) {
 		once("pair:"+id, NotePairAsks, "")
 	}
 
-	if u := s.Update; u.Newer && u.Latest != "" && !u.Running {
+	// Only where the menu can update to it, as the balloon says.
+	if u := s.Update; u.Newer && u.Latest != "" && u.On && u.Can && !u.Running {
 		once(NewerKey(u.Latest), NoteNewer, u.Latest)
 	}
 

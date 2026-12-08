@@ -149,9 +149,19 @@ func TestDuePairUpdate(t *testing.T) {
 	}
 
 	// A new version: once for each version, not while an update runs.
-	s.Update = Update{Current: "0.7.0", Latest: "0.7.1", Newer: true, Running: true}
+	s.Update = Update{On: true, Can: true, Current: "0.7.0", Latest: "0.7.1", Newer: true, Running: true}
 	if got, _ = dueTexts(s, Watch{}, nil); len(got) != 0 {
 		t.Errorf("while updating: %q", got)
+	}
+	s.Update.Running = false
+	for _, off := range []Update{{Can: true}, {On: true}} {
+		u := s.Update
+		u.On, u.Can = off.On, off.Can
+		s2 := s
+		s2.Update = u
+		if got, _ = dueTexts(s2, Watch{}, nil); len(got) != 0 {
+			t.Errorf("updates off or not possible (%+v): %q", u, got)
+		}
 	}
 	s.Update.Running = false
 	got, seen = dueTexts(s, Watch{}, nil)
