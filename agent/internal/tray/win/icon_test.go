@@ -4,6 +4,7 @@ package win
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -16,8 +17,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// None of these show a window or an icon, except TestRealIcon, which runs
-// only with ASKORUS_TEST_UI=1 (docs/testing.md).
+// None of these show a window or an icon (TestRunAgain makes hidden windows
+// only), except TestRealIcon, which runs only with ASKORUS_TEST_UI=1
+// (docs/testing.md).
 
 func px(p []byte, size, x, y int) (b, g, r, a byte) {
 	i := (y*size + x) * 4
@@ -163,6 +165,27 @@ func TestRequestWriterNeverBlocks(t *testing.T) {
 	}
 }
 
+// TestRunAgain: R-254. Run ends with its pipe and a second Run in the same
+// process works: the window classes go with the icon. Before, the second
+// failed at RegisterClassEx, and TestRealIcon after TestRealHelper hung on
+// a pipe nobody read. No state comes, so no icon shows: hidden windows only.
+func TestRunAgain(t *testing.T) {
+	for i := range 2 {
+		inR, inW := io.Pipe()
+		ended := make(chan error, 1)
+		go func() { ended <- Run(inR, io.Discard, t.Logf) }()
+		inW.Close()
+		select {
+		case err := <-ended:
+			if err != nil {
+				t.Fatalf("run %d: %v", i+1, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("run %d did not end with its pipe", i+1)
+		}
+	}
+}
+
 // TestRealIcon shows the real icon for a few seconds, with a balloon it
 // answers as shown once Windows took it (R-248), and ends it as the agent
 // does: by closing the pipe.
@@ -174,7 +197,11 @@ func TestRealIcon(t *testing.T) {
 	out := &slowWriter{start: make(chan struct{})}
 	close(out.start)
 	ended := make(chan error, 1)
-	go func() { ended <- Run(inR, out, t.Logf) }()
+	go func() {
+		err := Run(inR, out, t.Logf)
+		inR.CloseWithError(fmt.Errorf("the icon ended: %v", err)) // a write fails, not hangs
+		ended <- err
+	}()
 	send := func(m tray.ToIcon) {
 		b, err := tray.EncodeToIcon(m)
 		if err != nil {

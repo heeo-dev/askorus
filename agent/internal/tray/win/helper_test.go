@@ -97,7 +97,11 @@ func TestRealHelper(t *testing.T) {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	ended := make(chan error, 1)
-	go func() { ended <- Run(inR, outW, t.Logf) }()
+	go func() {
+		err := Run(inR, outW, t.Logf)
+		inR.CloseWithError(fmt.Errorf("the icon ended: %v", err)) // a write fails, not hangs
+		ended <- err
+	}()
 	asked := make(chan string, 16)
 	go func() {
 		lr := tray.NewLineReader(outR, tray.MaxRequestLine)
