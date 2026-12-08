@@ -233,8 +233,8 @@ func (a *Adapter) Info(ctx context.Context) core.AdapterInfo {
 			info.Version, info.Available = v, true
 			info.Capabilities = append(info.Capabilities, core.CapAsk)
 			a.follow.Check(v)
-			a.loginNotices(ctx, &info)
-			if a.cachedLogin(ctx).signedIn {
+			a.loginNotices(ctx, exe, &info)
+			if a.cachedLogin(ctx, exe).signedIn {
 				info.Usage = a.usage.Get()
 			}
 		}

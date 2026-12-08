@@ -54,7 +54,7 @@ func (a *Adapter) readUsage(ctx context.Context) []core.UsageGroup {
 	if exeErr != nil {
 		return nil
 	}
-	if st := a.cachedLogin(ctx); !st.signedIn {
+	if st := a.cachedLogin(ctx, exe); !st.signedIn {
 		return nil
 	}
 	dir, err := os.MkdirTemp("", "askorus-codex-usage-")

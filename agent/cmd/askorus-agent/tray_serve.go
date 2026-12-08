@@ -56,11 +56,12 @@ type trayDeps struct {
 	// again asks watchAIs to read the AIs now.
 	again chan struct{}
 
+	// toldMu guards the two below (tray_notify.go).
 	toldMu sync.Mutex
-	told   tray.Seen // what the icon told (tray_notify.go), as last read or written
-	// sent are the balloons sent that wait for the icon's answer, by key.
-	sent  map[string]sentTold
-	sentN uint64
+	// unsaved are balloons the icon showed whose record was not written:
+	// written the next time, never shown again for it.
+	unsaved map[string]toldEntry
+	sendN   uint64
 }
 
 // readAIsSoon has watchAIs read the AIs' states now.
@@ -233,9 +234,11 @@ type trayWork struct {
 	aiLogin func(id string) error
 	// readAIs has the AIs looked for and read again now.
 	readAIs func()
-	// told marks a balloon told already (tray.NewerKey).
-	told func(key string)
-	quit func()
+	// reserve marks the balloon of key as being sent, the same mark the
+	// balloons told by themselves take (tray_notify.go): false when it is
+	// on its way already. answer takes the icon's answer.
+	reserve func(key string) (ok bool, answer func(shown bool))
+	quit    func()
 }
 
 // errNoSuchDevice is a revoke of an id the agent has no device for.
@@ -265,7 +268,7 @@ func (d *trayDeps) actions() trayWork {
 		start:   func(v string) error { return d.updater.StartFromPC(v, d.work) },
 		aiLogin: d.aiLogin,
 		readAIs: d.readAIsSoon,
-		told:    func(key string) { d.markTold(key, tray.Snapshot{Now: time.Now()}) },
+		reserve: d.reserve,
 		quit:    d.quit,
 	}
 }
@@ -339,17 +342,16 @@ func (w trayWork) act(h *trayHost, r tray.Request) {
 		case err != nil:
 			h.note(tray.NoteCheckFailed, "")
 		case f.Newer:
-			// Not told again by itself, once the icon showed it (#89
-			// second review): an answer that did not reach the screen
-			// leaves the version to the balloon of its own.
+			// The same mark as the balloon of its own (#89 third review):
+			// one on its way is not doubled, and once the icon showed this
+			// one the version is not told again by itself.
 			var answer func(bool)
-			if w.told != nil {
-				key := tray.NewerKey(f.Latest)
-				answer = func(shown bool) {
-					if shown {
-						w.told(key)
-					}
+			if w.reserve != nil {
+				ok, a := w.reserve(tray.NewerKey(f.Latest))
+				if !ok {
+					break // the same balloon is on its way
 				}
+				answer = a
 			}
 			h.noteThen(tray.NoteNewer, f.Latest, answer)
 		default:

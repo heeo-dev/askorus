@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -67,5 +68,27 @@ func TestAskSignedOut(t *testing.T) {
 		if c.code == core.ErrCodeSignedOut && ae.Detail != LoginCommand {
 			t.Errorf("%s: detail %q", c.name, ae.Detail)
 		}
+	}
+}
+
+// R-251: the sign-in check runs the program its caller found for the whole
+// call, not one looked up again (#89 third review).
+func TestLoginCheckRunsTheCallersProgram(t *testing.T) {
+	a, _, _ := fakeAdapter(t, nil)
+	exe, err := a.found.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.forgetLogin()
+	if st := a.cachedLogin(context.Background(), exe); st == (loginState{}) {
+		t.Fatalf("the found program: %+v", st)
+	}
+	a.forgetLogin()
+	if st := a.cachedLogin(context.Background(), filepath.Join(t.TempDir(), "gone.exe")); st != (loginState{}) {
+		t.Fatalf("another program: %+v", st)
+	}
+	a.forgetLogin()
+	if st := a.cachedLogin(context.Background(), ""); st != (loginState{}) {
+		t.Fatalf("none: %+v", st)
 	}
 }

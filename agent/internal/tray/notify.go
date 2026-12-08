@@ -64,6 +64,9 @@ type Told struct {
 	restore string
 }
 
+// Restore is the key Due took away with t ("" when none).
+func (t Told) Restore() string { return t.restore }
+
 // Unsend takes t out of next when its balloon did not reach the icon, so
 // it is told the next time; before is the record Due was given.
 func (next Seen) Unsend(t Told, before Seen) {

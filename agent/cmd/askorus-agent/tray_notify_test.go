@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -36,7 +37,7 @@ func TestTrayToldOnce(t *testing.T) {
 		t.Fatalf("after a restart: %+v", again)
 	}
 	// Check for updates said the next version itself: not told again.
-	restarted.markTold(tray.NewerKey("0.7.3"), s)
+	checked(t, restarted, tray.NewerKey("0.7.3"))
 	s.Update.Latest = "0.7.3"
 	if again := shown(&trayDeps{dir: dir}, s); len(again) != 0 {
 		t.Fatalf("answered already: %+v", again)
@@ -157,6 +158,18 @@ func sent(d *trayDeps, s tray.Snapshot) ([]tray.Notice, []func(bool)) {
 	return out, answers
 }
 
+// checked is Check for updates telling key, and the icon showing it.
+func checked(t *testing.T, d *trayDeps, key string) {
+	t.Helper()
+	ok, answer := d.reserve(key)
+	if !ok {
+		t.Fatalf("%s is on its way", key)
+	}
+	if answer != nil {
+		answer(true)
+	}
+}
+
 // R-244: a balloon that did not reach the icon (the pipe broke) is not
 // put in the record: it is told the next time (#89 review).
 func TestTrayToldOnlyWhenShown(t *testing.T) {
@@ -169,9 +182,11 @@ func TestTrayToldOnlyWhenShown(t *testing.T) {
 	if tries != 1 {
 		t.Fatalf("%d tries", tries)
 	}
-	if got, _ := sent(&trayDeps{dir: dir}, s); len(got) != 1 {
-		t.Fatalf("after a restart: %+v", got)
+	other, answers := sent(&trayDeps{dir: dir}, s)
+	if len(other) != 1 {
+		t.Fatalf("after a restart: %+v", other)
 	}
+	answers[0](false)
 	// Sent, and the icon says it was not shown: told the next time.
 	got, answers := sent(d, s)
 	if len(got) != 1 {
@@ -183,10 +198,12 @@ func TestTrayToldOnlyWhenShown(t *testing.T) {
 	}
 }
 
-// R-248: a balloon sent is recorded only on the icon's answer (#89 second
-// review). While the answer is awaited it is not told again; with none
-// within trayToldWait, or after a restart, it is; a late answer counts no
-// more.
+// R-248, R-249: a balloon sent is marked as being sent, in the record,
+// and recorded as shown only on the icon's answer (#89 second and third
+// review). While it waits it is not told again, by this agent or another
+// one on the folder; with no answer within trayToldWait it is; an old
+// sending's "not shown" does not take the new one's mark away, and a late
+// "shown" counts.
 func TestTrayToldOnAnswer(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now()
@@ -202,8 +219,8 @@ func TestTrayToldOnAnswer(t *testing.T) {
 	if again, _ := sent(d, s); len(again) != 0 {
 		t.Fatalf("told again while the answer is awaited: %+v", again)
 	}
-	if again, _ := sent(&trayDeps{dir: dir}, s); len(again) != 1 {
-		t.Fatalf("another agent: %+v", again)
+	if again, _ := sent(&trayDeps{dir: dir}, s); len(again) != 0 {
+		t.Fatalf("another agent while the answer is awaited: %+v", again)
 	}
 	later := s
 	later.Now = now.Add(trayToldWait + time.Second)
@@ -211,9 +228,9 @@ func TestTrayToldOnAnswer(t *testing.T) {
 	if len(again) != 1 {
 		t.Fatalf("after the wait: %+v", again)
 	}
-	answers[0](true) // the answer to the first sending, too late
-	if _, ok := loadTold(dir)[tray.NewerKey("1.0.1")]; ok {
-		t.Fatal("a late answer recorded it")
+	answers[0](false) // the first sending's answer, late
+	if again, _ := sent(&trayDeps{dir: dir}, later); len(again) != 0 {
+		t.Fatalf("an old answer took the new mark away: %+v", again)
 	}
 	answers2[0](true)
 	if _, ok := loadTold(dir)[tray.NewerKey("1.0.1")]; !ok {
@@ -221,6 +238,33 @@ func TestTrayToldOnAnswer(t *testing.T) {
 	}
 	if again := shown(&trayDeps{dir: dir}, later); len(again) != 0 {
 		t.Fatalf("after the answer: %+v", again)
+	}
+}
+
+// R-252: shown by the icon but not written (the disk refused): not shown
+// again, written the next time (#89 third review).
+func TestTrayToldShownNotWritten(t *testing.T) {
+	dir := t.TempDir()
+	s := tray.Snapshot{Lang: tray.LangEn, Now: time.Now(), Update: tray.Update{On: true, Can: true, Current: "1.0.0", Latest: "1.0.1", Newer: true}}
+	d := &trayDeps{dir: dir}
+	got, answers := sent(d, s)
+	if len(got) != 1 {
+		t.Fatalf("first: %+v", got)
+	}
+	saved := writeTold
+	t.Cleanup(func() { writeTold = saved })
+	writeTold = func(string, []byte) error { return errors.New("disk full") }
+	answers[0](true)
+	if _, ok := loadTold(dir)[tray.NewerKey("1.0.1")]; ok {
+		t.Fatal("written although the disk refused")
+	}
+	writeTold = saved
+	if again, _ := sent(d, s); len(again) != 0 {
+		t.Fatalf("shown again: %+v", again)
+	}
+	r := loadRecord(dir)
+	if _, ok := r.Told[tray.NewerKey("1.0.1")]; !ok || len(r.Sending) != 0 {
+		t.Fatalf("record %+v", r)
 	}
 }
 
@@ -233,14 +277,20 @@ func TestTrayToldSignedOutOnAnswer(t *testing.T) {
 	d := &trayDeps{dir: dir}
 	shown(d, s) // signed in: no balloon, the record knows it
 	s.AIs[0].State = tray.AISignedOut
-	if got, _ := sent(d, s); len(got) != 1 {
+	got, answers := sent(d, s)
+	if len(got) != 1 {
 		t.Fatalf("signed out: %+v", got)
 	}
 	if _, ok := loadTold(dir)["ai-ready:codex"]; !ok {
 		t.Fatal("the sign-in left the record before the answer")
 	}
+	// Another agent on the folder sees it is on its way.
+	if got := shown(&trayDeps{dir: dir}, s); len(got) != 0 {
+		t.Fatalf("another agent while it is on its way: %+v", got)
+	}
+	answers[0](false)
 	if got := shown(&trayDeps{dir: dir}, s); len(got) != 1 {
-		t.Fatalf("after a restart: %+v", got)
+		t.Fatalf("after no answer: %+v", got)
 	}
 	seen := loadTold(dir)
 	if _, ok := seen["ai-ready:codex"]; ok {
@@ -251,30 +301,55 @@ func TestTrayToldSignedOutOnAnswer(t *testing.T) {
 	}
 }
 
-// R-248: Check for updates finding a new version records it only once the
-// icon showed the answer.
-func TestTrayCheckRecordsOnAnswer(t *testing.T) {
-	var marked []string
+// R-252: Check for updates and the balloon of its own share one mark for
+// the new version (#89 third review): no two balloons for it at once, and
+// once the icon showed the answer the version is not told again by itself.
+func TestTrayCheckSharesTheMark(t *testing.T) {
+	dir := t.TempDir()
+	d := &trayDeps{dir: dir}
 	w := trayWork{
 		updateWhy: func() string { return "" },
 		check: func(context.Context) (update.Found, error) {
 			return update.Found{Current: "1.0.0", Latest: "1.0.1", Newer: true}, nil
 		},
-		told: func(key string) { marked = append(marked, key) },
+		reserve: d.reserve,
 	}
+	s := tray.Snapshot{Lang: tray.LangEn, Now: time.Now(), Update: tray.Update{On: true, Can: true, Current: "1.0.0", Latest: "1.0.1", Newer: true}}
 	do, outs := actRigOut(t, w)
 	do(tray.Request{Do: tray.DoUpdateCheck})
 	got := outs()
 	if len(got) != 1 || got[0].m.Notice == nil || got[0].m.Notice.Text != noteText(tray.NoteNewer, "1.0.1") || got[0].answer == nil {
 		t.Fatalf("told %+v", got)
 	}
-	got[0].answer(false)
-	if len(marked) != 0 {
-		t.Fatalf("recorded with no answer: %v", marked)
+	if again, _ := sent(d, s); len(again) != 0 {
+		t.Fatalf("the balloon of its own while the answer is on its way: %+v", again)
 	}
 	got[0].answer(true)
-	if len(marked) != 1 || marked[0] != tray.NewerKey("1.0.1") {
-		t.Fatalf("recorded %v", marked)
+	if _, ok := loadTold(dir)[tray.NewerKey("1.0.1")]; !ok {
+		t.Fatal("not recorded on the answer")
+	}
+	if again, _ := sent(d, s); len(again) != 0 {
+		t.Fatalf("told by itself after the answer: %+v", again)
+	}
+
+	// The other way: the balloon of its own is on its way, so the check
+	// adds none; not shown, the next check tells it.
+	dir2 := t.TempDir()
+	d2 := &trayDeps{dir: dir2}
+	w.reserve = d2.reserve
+	do2, outs2 := actRigOut(t, w)
+	own, answers := sent(d2, s)
+	if len(own) != 1 {
+		t.Fatalf("own: %+v", own)
+	}
+	do2(tray.Request{Do: tray.DoUpdateCheck})
+	if got := outs2(); len(got) != 0 {
+		t.Fatalf("the check doubled it: %+v", got)
+	}
+	answers[0](false)
+	do2(tray.Request{Do: tray.DoUpdateCheck})
+	if got := outs2(); len(got) != 1 {
+		t.Fatalf("the check after no answer: %+v", got)
 	}
 }
 
@@ -288,8 +363,8 @@ func TestTrayToldFile(t *testing.T) {
 	shown(d, s) // read the record: empty
 	// The other agent tells about 1.0.1 meanwhile.
 	other := &trayDeps{dir: dir}
-	other.markTold(tray.NewerKey("1.0.1"), s)
-	d.markTold(tray.NewerKey("1.0.2"), s)
+	checked(t, other, tray.NewerKey("1.0.1"))
+	checked(t, d, tray.NewerKey("1.0.2"))
 	got := loadTold(dir)
 	for _, v := range []string{"1.0.1", "1.0.2"} {
 		if _, ok := got[tray.NewerKey(v)]; !ok {
@@ -332,13 +407,12 @@ func TestTrayToldReadBeforeDeciding(t *testing.T) {
 // lose nothing, and one that cannot get the lock writes nothing.
 func TestTrayToldLock(t *testing.T) {
 	dir := t.TempDir()
-	s := tray.Snapshot{Now: time.Now()}
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			(&trayDeps{dir: dir}).markTold(fmt.Sprintf("pair:%d", i), s)
+			checked(t, &trayDeps{dir: dir}, fmt.Sprintf("pair:%d", i))
 		}()
 	}
 	wg.Wait()
@@ -352,13 +426,27 @@ func TestTrayToldLock(t *testing.T) {
 	saved := trayToldLockWait
 	trayToldLockWait = 100 * time.Millisecond
 	t.Cleanup(func() { trayToldLockWait = saved })
-	(&trayDeps{dir: dir}).markTold("pair:locked", s)
+	checked(t, &trayDeps{dir: dir}, "pair:locked")
 	if _, ok := loadTold(dir)["pair:locked"]; ok {
 		t.Fatal("written while another held the lock")
 	}
 	unlock()
-	(&trayDeps{dir: dir}).markTold("pair:locked", s)
+	checked(t, &trayDeps{dir: dir}, "pair:locked")
 	if _, ok := loadTold(dir)["pair:locked"]; !ok {
 		t.Fatal("not written after the lock was let go")
+	}
+}
+
+// The record of the older form (only what was told) is read as it is.
+func TestTrayToldOldRecord(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	old := `{"newer:1.0.1": "` + now.Format(time.RFC3339Nano) + `"}`
+	if err := os.WriteFile(filepath.Join(dir, trayToldFile), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := tray.Snapshot{Lang: tray.LangEn, Now: now, Update: tray.Update{On: true, Can: true, Current: "1.0.0", Latest: "1.0.1", Newer: true}}
+	if got := shown(&trayDeps{dir: dir}, s); len(got) != 0 {
+		t.Fatalf("told again: %+v", got)
 	}
 }
