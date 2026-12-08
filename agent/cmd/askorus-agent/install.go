@@ -622,8 +622,11 @@ func uninstallRun(dir string, o uninstallOpts, in io.Reader, out io.Writer) erro
 			return err
 		}
 	}
+	// A shortcut or an entry that stays stops it here: the paired phones
+	// and the settings stay too, so it can be run again (#88 review).
 	if err := uninstallShell(); err != nil {
-		say(out, m("could not remove the Start menu shortcut or the Settings › Apps entry (%v)", "시작 메뉴 바로 가기나 '설정 › 앱' 항목을 지우지 못했습니다 (%v)", err))
+		return fail("could not remove the Start menu shortcut or the Settings › Apps entry; the settings stay, so run uninstall again (%v)",
+			"시작 메뉴 바로 가기나 '설정 › 앱' 항목을 지우지 못했습니다. 설정은 남겨 두었으니 uninstall을 다시 하세요 (%v)", err)
 	}
 	for _, f := range []string{devices.FileName, "pairing.json", "pairing-request.json", "pairing-decision.json", "pairing-result.json", "pairing-alive", "pairing-used.json", "pairing-qr.png"} {
 		os.Remove(filepath.Join(dir, f))

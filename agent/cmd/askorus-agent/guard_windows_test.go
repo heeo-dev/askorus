@@ -139,6 +139,37 @@ func TestUninstallUIAllKeepsTheSettingsWhenTheMoveFails(t *testing.T) {
 	}
 }
 
+// R-237: the uninstall from a terminal cannot remove what it made in the
+// Start menu and the install folder (here the marker is held open): it
+// stops and says so, and the paired phones and the settings stay, so it
+// can be run again.
+func TestUninstallStopsWhenTheShellStays(t *testing.T) {
+	r := newUIRig(t)
+	agentRuns(t, false)
+	writeAll(t, r.dir, devices.FileName)
+	marker := filepath.Join(filepath.Dir(r.target), shellMarker)
+	if _, err := os.Stat(marker); err != nil {
+		writeAll(t, filepath.Dir(r.target), shellMarker)
+	}
+	release := holdOpen(t, marker)
+	err := uninstallCmd(r.dir, []string{"-yes", "-all"}, strings.NewReader(""), io.Discard)
+	release()
+	if err == nil {
+		t.Fatal("went on though the marker stays")
+	}
+	for _, f := range []string{config.FileName, devices.FileName} {
+		if _, err := os.Stat(filepath.Join(r.dir, f)); err != nil {
+			t.Fatalf("%s went: %v", f, err)
+		}
+	}
+	if err := uninstallCmd(r.dir, []string{"-yes", "-all"}, strings.NewReader(""), io.Discard); err != nil {
+		t.Fatalf("again: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, config.FileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the settings stay after it could go on")
+	}
+}
+
 // The uninstall from a terminal takes the install's lock: while another
 // change holds it, nothing changes; once free it removes the shortcut and
 // the entry under the lock and lets it go.

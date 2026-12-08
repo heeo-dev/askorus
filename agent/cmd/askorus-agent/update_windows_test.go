@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -190,5 +191,190 @@ func TestShellAfterRollback(t *testing.T) {
 	}
 	if e, l, m := there(); e || l || m {
 		t.Fatalf("back to 0.6.7 left: entry %v, link %v, marker %v", e, l, m)
+	}
+}
+
+// parentHandsOver is an updater of 0.7.0 or later (pid parent) that holds
+// both locks and hands them over once update-finish says it takes over;
+// with keep it never does.
+func parentHandsOver(t *testing.T, p *updatePC, install string, keep bool) (parent int) {
+	t.Helper()
+	parent = os.Getppid()
+	p.mu.Lock()
+	p.alive[parent] = true
+	p.mu.Unlock()
+	for _, d := range []string{install, p.dir} {
+		if _, err := update.Lock(d, parent, func(int) bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { update.ReleaseLock(d, parent) })
+	}
+	if keep {
+		return parent
+	}
+	go func() {
+		for range 400 {
+			if pr, ok := update.ReadProgress(p.dir); ok && pr.State != update.ProgressSwapped {
+				for _, d := range []string{install, p.dir} {
+					update.TransferLock(d, parent, os.Getpid())
+				}
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	return parent
+}
+
+// R-235: an update between versions of 0.7.0 or later. update-finish does
+// not wait for the install's lock its parent holds (the parent hands both
+// over only after the takeover is said): it says it takes over at once,
+// and goes on only with both locks its own.
+func TestUpdateFinishFromANewAgentSaysAtOnce(t *testing.T) {
+	p := newUpdatePC(t)
+	ld := oldAgentHandsOver(t, p)
+	update.ReleaseLock(p.dir, os.Getpid()) // this parent holds both itself
+	parentHandsOver(t, p, ld, false)
+	was := updateWaitLock
+	t.Cleanup(func() { updateWaitLock = was })
+	updateWaitLock = 2 * time.Second
+	me := os.Getpid()
+	var onTrial []bool
+	launch := updateLaunch
+	updateLaunch = func(exe string, args []string, dir, log string) (int, error) {
+		if args[0] == "serve" {
+			onTrial = append(onTrial, update.LockHolder(ld) == me && update.LockHolder(p.dir) == me)
+		}
+		return launch(exe, args, dir, log)
+	}
+	began := time.Now()
+	said := make(chan time.Duration, 1)
+	go func() {
+		for range 600 {
+			if pr, ok := update.ReadProgress(p.dir); ok && pr.State != update.ProgressSwapped {
+				said <- time.Since(began)
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	if err := updateFinishCmd(p.dir, []string{"111", "0.7.0", "0.7.1", "1"}); err != nil {
+		t.Fatal(err)
+	}
+	if d := <-said; d > time.Second {
+		t.Fatalf("the takeover was said after %v", d)
+	}
+	if pr, _ := update.ReadProgress(p.dir); pr.State != update.ProgressDone {
+		t.Fatalf("progress: %+v", pr)
+	}
+	if len(onTrial) != 1 || !onTrial[0] {
+		t.Fatalf("on trial without both locks: %v", onTrial)
+	}
+}
+
+// R-235: another change holds the install's lock while an agent before
+// 0.7.0 hands over: update-finish does not say it takes over, so the old
+// agent puts its program back; nothing is changed here.
+func TestUpdateFinishWithoutTheInstallsLockTakesNothingOver(t *testing.T) {
+	p := newUpdatePC(t)
+	ld := oldAgentHandsOver(t, p)
+	p.alive[777] = true
+	if _, err := update.Lock(ld, 777, func(int) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { update.ReleaseLock(ld, 777) })
+	was := updateWaitLock
+	t.Cleanup(func() { updateWaitLock = was })
+	updateWaitLock = 300 * time.Millisecond
+	err := updateFinishCmd(p.dir, []string{"111", "0.6.7", "0.7.0", "1"})
+	if err == nil {
+		t.Fatal("went on without the install's lock")
+	}
+	if pr, _ := update.ReadProgress(p.dir); pr.State != update.ProgressSwapped {
+		t.Fatalf("said it takes over: %+v", pr)
+	}
+	if len(p.launches) != 0 || p.synced != 0 || p.program() != "agent 0.5.1" {
+		t.Fatalf("changed: launches %q, synced %d, program %q", p.launches, p.synced, p.program())
+	}
+	if update.LockHolder(ld) != 777 {
+		t.Fatal("the other change's lock was taken")
+	}
+}
+
+// R-235: the parent said nothing more after the takeover was said and kept
+// its locks: no trial, the old program goes back, and what the new version
+// may have written goes.
+func TestUpdateFinishWithoutTheLocksGoesBack(t *testing.T) {
+	p := newUpdatePC(t)
+	ld := oldAgentHandsOver(t, p)
+	update.ReleaseLock(p.dir, os.Getpid())
+	parentHandsOver(t, p, ld, true)
+	was, wasBack := updateWaitLock, updateShellBack
+	t.Cleanup(func() { updateWaitLock, updateShellBack = was, wasBack })
+	updateWaitLock = 300 * time.Millisecond
+	backs := 0
+	updateShellBack = func(string, string) error { backs++; return nil }
+	var started []string
+	p.comesUp = func(prog []byte) bool { started = append(started, string(prog)); return true }
+	if err := updateFinishCmd(p.dir, []string{"111", "0.6.7", "0.7.0", "1"}); err != nil {
+		t.Fatal(err)
+	}
+	pr, _ := update.ReadProgress(p.dir)
+	if pr.State != update.ProgressRolledBack || !strings.Contains(pr.Reason, "locks") {
+		t.Fatalf("progress: %+v", pr)
+	}
+	if p.program() != "agent 0.5.0" || backs != 1 || p.synced != 0 {
+		t.Fatalf("program %q, removed %d, synced %d", p.program(), backs, p.synced)
+	}
+	// The old agent had ended: only it runs again, the new one never did.
+	if len(started) != 1 || started[0] != "agent 0.5.0" {
+		t.Fatalf("started %q", started)
+	}
+}
+
+// R-236: the old version did not come up again either: what the new one
+// wrote goes all the same, right after its file went back.
+func TestUpdateFinishFailingBothWaysRemovesTheEntry(t *testing.T) {
+	p := newUpdatePC(t)
+	oldAgentHandsOver(t, p)
+	p.comesUp = func([]byte) bool { return false }
+	wasBack := updateShellBack
+	t.Cleanup(func() { updateShellBack = wasBack })
+	backs := 0
+	updateShellBack = func(string, string) error { backs++; return nil }
+	updateFinishCmd(p.dir, []string{"111", "0.6.7", "0.7.0", "1"})
+	if pr, _ := update.ReadProgress(p.dir); pr.State != update.ProgressFailed {
+		t.Fatalf("progress: %+v", pr)
+	}
+	if backs != 1 {
+		t.Fatalf("removed %d times", backs)
+	}
+}
+
+// R-238: one folder named twice, by case or through a junction, is locked
+// once, and the install's lock named as the agent folder is one lock.
+func TestLockAllNamesOneFolderOnce(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "agent")
+	os.MkdirAll(dir, 0o700)
+	link := filepath.Join(t.TempDir(), "link")
+	junction(t, link, dir)
+	unlock, err := lockAll(dir, strings.ToUpper(dir), link)
+	if err != nil {
+		t.Fatalf("busy with itself: %v", err)
+	}
+	if update.LockHolder(dir) != os.Getpid() {
+		t.Fatal("not locked")
+	}
+	unlock()
+	if update.LockHolder(dir) != 0 {
+		t.Fatal("the lock stays")
+	}
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	wasSelf := installedSelf
+	t.Cleanup(func() { installedSelf = wasSelf })
+	installedSelf = func() (string, error) { return "x", nil }
+	ld, _ := installLockDir()
+	if locks, err := changeLocks(strings.ToUpper(ld)); err != nil || len(locks) != 1 {
+		t.Fatalf("locks %v, %v", locks, err)
 	}
 }
