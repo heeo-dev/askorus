@@ -282,12 +282,13 @@ func (u *phoneUpdater) run(o updateOrigin, cfg config.Config, exe string, f upda
 // lock, and a new program it was downloading (askorus-agent.new), which
 // would otherwise stay until the next update.
 func settleProgress(dir string) {
-	held := update.LockHolder(dir)
+	lockDir, _ := changeLockDir(dir)
+	held := update.LockHolder(lockDir)
 	underWay := held > 0 && updatePID(held)
 	if !underWay {
 		// Taken for a moment (a lock left behind is taken over), so that no
 		// update starts while the files are removed.
-		if unlock, err := update.Lock(dir, os.Getpid(), updatePID); err == nil {
+		if unlock, err := update.Lock(lockDir, os.Getpid(), updatePID); err == nil {
 			if exe, err := updateExe(); err == nil {
 				_ = os.Remove(update.Sibling(exe, runtime.GOOS, "new"))
 			}

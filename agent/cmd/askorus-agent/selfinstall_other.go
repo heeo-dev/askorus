@@ -2,7 +2,10 @@
 
 package main
 
-import "os"
+import (
+	"os"
+	"path/filepath"
+)
 
 // The agent installs itself from Explorer on Windows only (part 29):
 // macOS and Linux keep the install script.
@@ -32,3 +35,17 @@ func reparsePoint(path string) bool {
 	fi, err := os.Lstat(path)
 	return err == nil && fi.Mode()&os.ModeSymlink != 0
 }
+
+// finalPath is path with every link on the way followed.
+func finalPath(path string) (string, error) { return filepath.EvalSymlinks(path) }
+
+// longPath is p: short names are Windows'.
+func longPath(p string) string { return p }
+
+// changeLockDir is the folder of the lock every change to this program's
+// install takes: the agent folder (the install folder's lock is Windows').
+func changeLockDir(dir string) (string, error) { return dir, nil }
+
+// shellSyncHeld writes the Start menu shortcut and the uninstall entry:
+// Windows only.
+func shellSyncHeld() error { return nil }

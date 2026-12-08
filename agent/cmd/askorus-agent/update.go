@@ -48,8 +48,11 @@ var (
 	updateHome   = os.UserHomeDir
 	updateLaunch = startDetached
 	updatePID    = processRunning
-	updateUp     = func(port int) bool { return agentRunning(port) }
-	updateStop   = signalStop
+	// updateShellSync writes the shortcut and the entry after an update
+	// (Windows); tests count it.
+	updateShellSync = shellSyncHeld
+	updateUp        = func(port int) bool { return agentRunning(port) }
+	updateStop      = signalStop
 
 	updateLeave       = leaveService // out of the agent's service (R-177)
 	updateInService   = inService
@@ -251,7 +254,13 @@ func updateNowCmd(dir string, cfg config.Config, out io.Writer) error {
 // (update.Progress.By); the records it writes carry it, and update-finish
 // takes it from there.
 func handOver(dir string, cfg config.Config, exe string, f update.Found, oldPID int, start bool, by string) error {
-	unlock, err := update.Lock(dir, os.Getpid(), updatePID)
+	// The installed agent's lock is the install's, which a self-install, an
+	// uninstall and shell-sync take too (#88 review).
+	lockDir, err := changeLockDir(dir)
+	if err != nil {
+		return err
+	}
+	unlock, err := update.Lock(lockDir, os.Getpid(), updatePID)
 	if errors.Is(err, update.ErrBusy) {
 		return fail("another update of this agent is under way", "이 에이전트의 다른 업데이트가 진행 중입니다")
 	}
@@ -309,7 +318,7 @@ func handOver(dir string, cfg config.Config, exe string, f update.Found, oldPID 
 	}
 	// The new program has taken over: the lock is its own now. When it was
 	// quick enough to end already there is nothing left to hand over.
-	_ = update.TransferLock(dir, os.Getpid(), helper)
+	_ = update.TransferLock(lockDir, os.Getpid(), helper)
 	handed = true
 	return nil
 }
@@ -380,7 +389,10 @@ func updateFinishCmd(dir string, args []string) error {
 	}
 	prev := update.Sibling(exe, runtime.GOOS, "prev")
 	// The lock is this program's once the old agent hands it over; it goes
-	// when the update has ended, however it ended.
+	// when the update has ended, however it ended. An agent before 0.7.0
+	// hands over the lock in the agent folder.
+	lockDir, _ := changeLockDir(dir)
+	defer update.ReleaseLock(lockDir, os.Getpid())
 	defer update.ReleaseLock(dir, os.Getpid())
 	// Who started it comes from the old agent's record, not from an
 	// argument: an older agent starts this program with the four above.
@@ -431,12 +443,24 @@ func updateFinishCmd(dir string, args []string) error {
 			return record(update.ProgressFailed, reason)
 		}
 	}
+	// Once the update has taken, the Start menu shortcut and the uninstall
+	// entry say the new version: written here, under the lock, as the new
+	// agent's shell-sync finds the lock taken (#88 review).
+	done := func() error {
+		err := record(update.ProgressDone, "")
+		if updateShellSync() != nil {
+			// No detail: it would name this user's folders. The next start
+			// of the agent tries again (shell-sync).
+			fmt.Fprintln(os.Stderr, "the Start menu shortcut and the Settings > Apps entry were not written")
+		}
+		return err
+	}
 	if !start {
-		return record(update.ProgressDone, "")
+		return done()
 	}
 	reason, ok := startAndWatch(dir, cfg.Port, exe)
 	if ok {
-		return record(update.ProgressDone, "")
+		return done()
 	}
 	// The new agent did not come up: the old program goes back and runs.
 	if err := update.Restore(exe, prev, runtime.GOOS); err != nil {

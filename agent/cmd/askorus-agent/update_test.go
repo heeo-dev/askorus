@@ -48,6 +48,8 @@ type updatePC struct {
 	// cut: the line goes halfway through the program (#72).
 	cut  bool
 	done chan struct{}
+	// synced counts update-finish writing the shortcut and the entry.
+	synced int
 }
 
 func newUpdatePC(t *testing.T) *updatePC {
@@ -105,7 +107,9 @@ func newUpdatePC(t *testing.T) *updatePC {
 	savedReady, savedKill, savedHandshake := updateReady, killProcess, updateHandshake
 	savedLeave, savedIn, savedStopService, savedEnd := updateLeave, updateInService, updateStopService, updateEndStuck
 	savedFree, savedTakeover := updateWaitFree, updateWaitTakeover
+	savedSync := updateShellSync
 	t.Cleanup(func() {
+		updateShellSync = savedSync
 		updateReady, killProcess, updateHandshake = savedReady, savedKill, savedHandshake
 		updateLeave, updateInService, updateStopService, updateEndStuck = savedLeave, savedIn, savedStopService, savedEnd
 		updateWaitFree, updateWaitTakeover = savedFree, savedTakeover
@@ -139,6 +143,7 @@ func newUpdatePC(t *testing.T) *updatePC {
 	updateReady = func(_ string, pid int) bool { p.mu.Lock(); defer p.mu.Unlock(); return p.ready[pid] }
 	killProcess = func(pid int) { p.mu.Lock(); p.killed = append(p.killed, pid); p.alive[pid] = false; p.mu.Unlock() }
 	updatePID = func(pid int) bool { p.mu.Lock(); defer p.mu.Unlock(); return p.alive[pid] }
+	updateShellSync = func() error { p.mu.Lock(); defer p.mu.Unlock(); p.synced++; return nil }
 	updateUp = func(int) bool { p.mu.Lock(); defer p.mu.Unlock(); return p.up }
 	updateStop = func(int) error {
 		p.mu.Lock()
@@ -315,6 +320,11 @@ func TestUpdateNowWhileRunning(t *testing.T) {
 	if pr, _ := update.ReadProgress(p.dir); pr.State != update.ProgressDone {
 		t.Fatalf("progress: %+v", pr)
 	}
+	// #88 review: once it has taken, the shortcut and the entry are written
+	// (the new agent's shell-sync finds the lock taken).
+	if p.synced != 1 {
+		t.Fatalf("the shortcut and the entry were written %d times", p.synced)
+	}
 	if !strings.Contains(out, "phones lose the PC for a moment") || !strings.Contains(out, "done") {
 		t.Fatalf("now said %q", out)
 	}
@@ -340,6 +350,9 @@ func TestUpdateNowRollsBack(t *testing.T) {
 	pr, _ := update.ReadProgress(p.dir)
 	if pr.State != update.ProgressRolledBack || !strings.Contains(pr.Reason, "within a minute") {
 		t.Fatalf("progress: %+v", pr)
+	}
+	if p.synced != 0 {
+		t.Fatal("the shortcut and the entry were written for an update that did not take")
 	}
 	if len(p.launches) != 3 || p.launches[1] != "serve" || p.launches[2] != "serve" {
 		t.Fatalf("launches: %q", p.launches)

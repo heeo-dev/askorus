@@ -320,6 +320,37 @@ try {
     Check 'and the other Run value stays' ((RegValue $regRun 'Askorus Agent') -eq $otherRun) $null
     Remove-ItemProperty -Path $regRun -Name 'Askorus Agent'
 
+    Write-Output '== the install lock held by another change: uninstall waits (#88 review)'
+    ClearUI
+    $out = Click $dl 'ok' '00'
+    Check 'installed' (Said 'installed') ((UI) + $out)
+    Check 'the agent runs' (WaitFor { Running } 20) (AgentLog)
+    $installLock = Join-Path $lad 'Askorus\install-lock\update.lock'
+    Check 'the lock is under LOCALAPPDATA' (Test-Path (Split-Path -Parent $installLock)) $null
+    [IO.File]::WriteAllText($installLock, "$PID`n")
+    ClearUI
+    $out = UninstallUI 'ok' ''
+    Check 'Settings > Apps says busy and changes nothing' ((Said 'busy') -and (Running) -and ((RegValue $regEntry 'UninstallString') -ne $null)) ((UI) + $out)
+    # It says why on stderr: PowerShell 5.1 would stop on that line.
+    $ErrorActionPreference = 'Continue'
+    try { $out = & $uexe uninstall -yes 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE } finally { $ErrorActionPreference = 'Stop' }
+    $LASTEXITCODE = $code
+    Check 'the terminal uninstall is refused too' (($LASTEXITCODE -ne 0) -and (Running) -and (Test-Path $uexe)) $out
+    Remove-Item -Force $installLock
+
+    Write-Output '== uninstall-ui with the settings leaves a file the agent did not make (#88 review)'
+    [IO.File]::WriteAllText((Join-Path $agentDir 'notes.txt'), 'mine')
+    ClearUI
+    $out = UninstallUI 'ok' '1'
+    Check 'said what was left' (Said 'uninstall-left') ((UI) + $out)
+    $names = (@(Get-ChildItem -Force $agentDir | ForEach-Object { $_.Name }) -join ',')
+    Check 'only that file stays' ($names -eq 'notes.txt') $names
+    Check 'the install folder is gone' (-not (Test-Path $folder)) $null
+    Check 'no entry' (-not (Test-Path $regEntry)) $null
+    Remove-Item -Recurse -Force $agentDir
+    New-Item -ItemType Directory -Path $agentDir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $agentDir 'agent.json'), $cfg, (New-Object Text.UTF8Encoding $false))
+
     Write-Output '== two installs at once: one installs, nothing is replaced (#88 review)'
     $new = Join-Path $T 'Downloads\new.exe'
     Copy-Item (Join-Path $up '9.1.1.exe') $new -Force

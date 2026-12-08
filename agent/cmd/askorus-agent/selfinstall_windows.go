@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"debug/buildinfo"
 	"errors"
 	"fmt"
 	"io"
@@ -139,15 +140,12 @@ func installedAt(exe, target string) error {
 	if !sameFile(exe, target) {
 		return errNotInstalled
 	}
-	folder := filepath.Dir(target)
-	if reparsePoint(target) || reparsePoint(folder) {
-		return errLinkedInstall
-	}
-	real, err := finalPath(folder)
-	if err != nil {
+	if _, err := os.Lstat(target); err != nil {
 		return err
 	}
-	if !sameFile(real, folder) {
+	// A junction or a link anywhere on the way, or another name for the
+	// folder (a short name, a substituted drive).
+	if linkedOnTheWay(target) || !samePlace(realPlace(target), longPath(target)) {
 		return errLinkedInstall
 	}
 	return nil
@@ -256,12 +254,11 @@ func clickCmd(dir string) error {
 	target := installTarget()
 	f := clickFacts{Elevated: claude.SelfElevated(), Release: releaseBuild(), Mine: version,
 		Here: target != "" && sameFile(exe, target), Running: agentRunning(cfg.Port)}
-	if !f.Here && target != "" {
-		if st, err := os.Stat(target); err == nil && !st.IsDir() {
-			said, _ := saysHidden(target)
-			f.Installed = saidVersion(said)
-			f.Broken = f.Installed == ""
-		}
+	// An administrator or a development build is refused before the install
+	// place is looked at: an agent run as administrator never runs a file a
+	// normal user can write (#88 review).
+	if act, _ := decideClick(f); act != actElevated && act != actDev && !f.Here && target != "" {
+		f.Installed, f.Broken = probeInstalled(target)
 	}
 	act, newer := decideClick(f)
 	switch act {
@@ -302,6 +299,62 @@ func clickCmd(dir string) error {
 	return nil
 }
 
+// agentMainPath is the agent's program in its Go build info.
+const agentMainPath = "github.com/heeo-dev/askorus/agent/cmd/askorus-agent"
+
+// agentBuild reports whether the file at path is a build of the agent's
+// program, read from its Go build info without running it.
+var agentBuild = func(path string) bool {
+	bi, err := buildinfo.ReadFile(path)
+	return err == nil && bi.Path == agentMainPath
+}
+
+// probeInstalled is the version of the agent installed at target, and
+// whether a file there is broken; "", false when none is there. A release
+// build keeps its version in no place that can be read without running it
+// (-trimpath leaves -ldflags out of the build info), so the file is run
+// (`version`, no window) but only when it is a plain file at the install
+// place, reached through no junction, link or other name, and a build of
+// the agent's program; anything else counts as broken, is not run and is
+// left as it is (#88 review).
+func probeInstalled(target string) (installed string, broken bool) {
+	fi, err := os.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false
+	}
+	if err != nil || !fi.Mode().IsRegular() || reparsePoint(target) ||
+		linkedOnTheWay(target) || !samePlace(realPlace(target), longPath(target)) || !agentBuild(target) {
+		return "", true
+	}
+	said, _ := saysHidden(target)
+	v := saidVersion(said)
+	return v, v == ""
+}
+
+// installLockDir is the folder of the install's lock. Every change to the
+// install at the install place takes the update lock there, whatever
+// agent folder its agent has: the self-install, the update of the
+// installed agent, the uninstall from a terminal or from Settings › Apps
+// and shell-sync (#88 review). It is under LOCALAPPDATA, as the install is.
+func installLockDir() (string, error) {
+	lad := os.Getenv("LOCALAPPDATA")
+	if lad == "" {
+		return "", errNoInstallPlace
+	}
+	d := filepath.Join(lad, config.DirName, "install-lock")
+	return d, os.MkdirAll(d, 0o700)
+}
+
+// changeLockDir is the folder of the lock a change by this program takes:
+// the install's when it is the installed agent, else its agent folder (a
+// development or second agent, which changes no install).
+func changeLockDir(dir string) (string, error) {
+	if _, err := installedSelf(); err != nil {
+		return dir, nil
+	}
+	return installLockDir()
+}
+
 // startHidden starts exe's serve in the background as `start` does, and
 // tells it it was started from Explorer (announceEnv). The window it opens
 // may come to the front: this program is the one the person works in.
@@ -334,7 +387,7 @@ func installFlow(dir string, port int, exe, target string, ui clickUI) {
 	if !ok {
 		return
 	}
-	partly, err := selfInstall(dir, exe, target, checks[tray.InstallCheckAutostart], checks[tray.InstallCheckPath], ui)
+	partly, err := selfInstall(exe, target, checks[tray.InstallCheckAutostart], checks[tray.InstallCheckPath], ui)
 	switch {
 	case errors.Is(err, update.ErrBusy):
 		ui.say(tray.SayBusy, true)
@@ -393,7 +446,7 @@ func stageCopy(src, folder string) (string, error) {
 }
 
 // selfInstall copies this program to target and sets up what install.ps1
-// sets up, under the update lock. The program is written as a new file, so
+// sets up, under the install's lock (installLockDir). The program is written as a new file, so
 // the mark of the internet on the downloaded one does not come along
 // (decision T): a copy of its own that is checked to run and then moved in
 // place without replacing anything, so what was checked is what is
@@ -401,22 +454,28 @@ func stageCopy(src, folder string) (string, error) {
 // review). Until the program is in place a failure leaves nothing behind;
 // after it, the steps that did not work are returned and the agent is
 // installed.
-func selfInstall(dir, exe, target string, autostart, onPath bool, ui clickUI) (partly []string, err error) {
+func selfInstall(exe, target string, autostart, onPath bool, ui clickUI) (partly []string, err error) {
 	places, err := shellPlaces()
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	lockDir, err := installLockDir()
+	if err != nil {
 		return nil, err
 	}
-	unlock, err := update.Lock(dir, os.Getpid(), updatePID)
+	unlock, err := update.Lock(lockDir, os.Getpid(), updatePID)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 	folder := filepath.Dir(target)
-	if _, err := os.Lstat(target); err == nil {
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
 		return nil, fail("%s is there already", "%s가 이미 있습니다", target)
+	}
+	// Nothing is made through a junction on the way: the folders that are
+	// there are checked before the missing ones are made.
+	if linkedOnTheWay(folder) {
+		return nil, errLinkedInstall
 	}
 	_, statErr := os.Lstat(folder)
 	madeFolder := errors.Is(statErr, os.ErrNotExist)
@@ -428,7 +487,7 @@ func selfInstall(dir, exe, target string, autostart, onPath bool, ui clickUI) (p
 			os.Remove(folder) // only when empty
 		}
 	}
-	if real, err := finalPath(folder); err != nil || reparsePoint(folder) || !sameFile(real, folder) {
+	if linkedOnTheWay(folder) || !samePlace(realPlace(folder), longPath(folder)) {
 		undoFolder()
 		return nil, errLinkedInstall
 	}
@@ -477,40 +536,51 @@ var errShellOther = fail("the Start menu shortcut or the Settings › Apps entry
 func entryCommand(exe string) string { return `"` + exe + `" ` + uninstallUIArg }
 
 // entryOwned says whether the uninstall entry is there, and whether it
-// uninstalls the agent at exe.
-func entryOwned(places winshell.Places, exe string) (there, own bool) {
-	e, ok := places.ReadEntry()
-	if !ok {
-		return false, false
+// uninstalls the agent at exe. An entry that cannot be read is an error,
+// never taken for none (#88 review).
+func entryOwned(places winshell.Places, exe string) (there, own bool, err error) {
+	e, ok, err := places.ReadEntry()
+	if err != nil || !ok {
+		return ok, false, err
 	}
 	rest, ok := strings.CutPrefix(e.Uninstall, `"`)
 	if !ok {
-		return true, false
+		return true, false, nil
 	}
 	p, args, ok := strings.Cut(rest, `"`)
-	return true, ok && strings.TrimSpace(args) == uninstallUIArg && sameFile(p, exe)
+	return true, ok && strings.TrimSpace(args) == uninstallUIArg && sameFile(p, exe), nil
 }
 
 // linkOwned says whether the shortcut is there, and whether it starts the
-// agent at exe.
-func linkOwned(places winshell.Places, exe string) (there, own bool) {
-	if _, err := os.Lstat(places.LinkPath()); err != nil {
-		return false, false
+// agent at exe. A shortcut that cannot be looked at is an error; one that
+// cannot be read is there and not the agent's.
+func linkOwned(places winshell.Places, exe string) (there, own bool, err error) {
+	if _, err := os.Lstat(places.LinkPath()); errors.Is(err, os.ErrNotExist) {
+		return false, false, nil
+	} else if err != nil {
+		return false, false, err
 	}
 	l, err := winshell.ReadLink(places.LinkPath())
-	return true, err == nil && sameFile(l.Target, exe)
+	return true, err == nil && sameFile(l.Target, exe), nil
 }
 
 // writeShell writes the uninstall entry of the agent at exe and, when link,
 // the Start menu shortcut, then the marker (decision G). An entry or a
-// shortcut of another program is left as it is (#88 review).
+// shortcut of another program, or one that cannot be read, is left as it
+// is (#88 review).
 func writeShell(places winshell.Places, exe string, link bool) error {
 	folder := filepath.Dir(exe)
-	if there, own := entryOwned(places, exe); there && !own {
+	if there, own, err := entryOwned(places, exe); err != nil {
+		return err
+	} else if there && !own {
 		return errShellOther
 	}
-	if there, own := linkOwned(places, exe); link && there && !own {
-		return errShellOther
+	if link {
+		if there, own, err := linkOwned(places, exe); err != nil {
+			return err
+		} else if there && !own {
+			return errShellOther
+		}
 	}
 	var size uint32
 	if st, err := os.Stat(exe); err == nil {
@@ -538,8 +608,8 @@ func writeShell(places winshell.Places, exe string, link bool) error {
 
 // removeLinkOwned removes the shortcut when it starts the agent at exe.
 func removeLinkOwned(places winshell.Places, exe string) error {
-	if there, own := linkOwned(places, exe); !there || !own {
-		return nil
+	if there, own, err := linkOwned(places, exe); err != nil || !there || !own {
+		return err
 	}
 	return os.Remove(places.LinkPath())
 }
@@ -547,8 +617,8 @@ func removeLinkOwned(places winshell.Places, exe string) error {
 // removeEntryOwned removes the uninstall entry when it is the agent's at
 // exe.
 func removeEntryOwned(places winshell.Places, exe string) error {
-	if there, own := entryOwned(places, exe); !there || !own {
-		return nil
+	if there, own, err := entryOwned(places, exe); err != nil || !there || !own {
+		return err
 	}
 	return places.RemoveEntry()
 }
@@ -557,9 +627,34 @@ func removeEntryOwned(places winshell.Places, exe string) error {
 // written its shortcut and entry yet (an update brought it, or the one-line
 // install): it writes them as decision G says. A command of its own, so
 // serve does not load the shell's DLLs (they bring user32 along). It
-// writes only as the installed agent and under the update lock, so it never
-// runs with an install, an update or an uninstall (#88 review).
+// writes only as the installed agent and under the install's lock, so it
+// never runs with an install, an update or an uninstall (#88 review). When
+// the lock is busy it does nothing: an install or an uninstall writes or
+// removes them itself, and an update has update-finish write them once it
+// has taken (shellSyncHeld).
 func shellSyncCmd() error {
+	if !releaseBuild() {
+		return nil
+	}
+	if _, err := installedSelf(); err != nil {
+		return nil
+	}
+	lockDir, err := installLockDir()
+	if err != nil {
+		return nil
+	}
+	unlock, err := update.Lock(lockDir, os.Getpid(), updatePID)
+	if err != nil {
+		return nil
+	}
+	defer unlock()
+	return shellSyncHeld()
+}
+
+// shellSyncHeld is shell-sync's work for a caller that holds the install's
+// lock: shell-sync, and update-finish once the update has taken. It checks
+// again, under the lock, that this program is the installed agent.
+func shellSyncHeld() error {
 	if !releaseBuild() {
 		return nil
 	}
@@ -571,15 +666,6 @@ func shellSyncCmd() error {
 	if err != nil {
 		return nil
 	}
-	dir, err := config.Dir()
-	if err != nil {
-		return nil
-	}
-	unlock, err := update.Lock(dir, os.Getpid(), updatePID)
-	if err != nil {
-		return nil // busy: the next start writes them
-	}
-	defer unlock()
 	b, err := os.ReadFile(filepath.Join(filepath.Dir(target), shellMarker))
 	entry, link := shellNext(string(b), err == nil, version)
 	if !entry {
@@ -616,7 +702,8 @@ func shellSyncLater(logger interface{ Warn(string, ...any) }) {
 var shellByUI bool
 
 // uninstallShell removes the shortcut, the marker and the uninstall entry
-// when this program is the installed agent (uninstall from a terminal).
+// when this program is the installed agent (uninstall from a terminal,
+// which holds the install's lock then).
 func uninstallShell() error {
 	if shellByUI {
 		return nil
@@ -638,20 +725,44 @@ func uninstallShell() error {
 	return removeEntryOwned(places, target)
 }
 
+// errAgentDirInInstall: the agent folder and the install folder are one or
+// hold each other, so deleting the one would delete the other.
+func errAgentDirInInstall(dir string) error {
+	return fail("the agent folder %s and the install folder hold one another", "에이전트 폴더 %s와 설치 폴더가 서로를 담고 있습니다", dir)
+}
+
 // uninstallUICmd is Settings › Apps' uninstall (decision M). It changes
-// nothing unless this program is the installed agent and, with the box
-// ticked, the agent folder may be deleted. Under the update lock it stops
-// the agent and does uninstall's work (with all when asked), removes the
-// shortcut, moves the running program to the temp folder and deletes the
-// install folder. A step that fails stops it there; the uninstall entry is
-// removed last, so what is left can be uninstalled again (#88 review).
+// nothing unless this program is the installed agent, its agent folder and
+// the install folder do not hold each other (where they really are) and,
+// with the box ticked, the agent's files may be deleted. Under the
+// install's lock, checked again there and held to the end, it stops the
+// agent and does uninstall's work (with all when asked: the agent's files,
+// agent.json last), removes the shortcut, moves the running program to the
+// temp folder, deletes the install folder and removes the uninstall entry
+// last. A step that fails stops it there, so what is left can be
+// uninstalled again (#88 review).
 func uninstallUICmd(dir string) error {
 	ui := clickUI{lang: uiLang()}
 	refuse := func(err error) error {
 		ui.say(tray.SayUninstallRefused, true, errText(ui.lang, err))
 		return nil
 	}
-	target, err := installedSelf()
+	check := func(all bool) (string, error) {
+		target, err := installedSelf()
+		if err != nil {
+			return "", err
+		}
+		if overlap(dir, filepath.Dir(target)) {
+			return "", errAgentDirInInstall(dir)
+		}
+		if all {
+			if err := agentDirDeletable(dir); err != nil {
+				return "", err
+			}
+		}
+		return target, nil
+	}
+	target, err := check(false)
 	if err != nil {
 		return refuse(err)
 	}
@@ -659,29 +770,23 @@ func uninstallUICmd(dir string) error {
 	if err != nil {
 		return refuse(err)
 	}
-	if inside(dir, filepath.Dir(target)) {
-		return refuse(fail("the agent folder %s is inside the install folder", "에이전트 폴더 %s가 설치 폴더 안에 있습니다", dir))
-	}
 	checks, ok := ui.ask(tray.UninstallForm(ui.lang, filepath.Dir(target)))
 	if !ok {
 		return nil
 	}
 	all := checks[tray.UninstallCheckAll]
-	if all {
-		if err := agentDirDeletable(dir); err != nil {
-			return refuse(err)
-		}
+	if _, err := check(all); err != nil {
+		return refuse(err)
 	}
 	stopped := func(step string, err error) error {
 		ui.say(tray.SayUninstallStopped, true, ui.step(step, err))
 		return nil
 	}
-	_, statErr := os.Lstat(dir)
-	madeDir := errors.Is(statErr, os.ErrNotExist)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	lockDir, err := installLockDir()
+	if err != nil {
 		return stopped(tray.StepLock, err)
 	}
-	unlock, err := update.Lock(dir, os.Getpid(), updatePID)
+	unlock, err := update.Lock(lockDir, os.Getpid(), updatePID)
 	if errors.Is(err, update.ErrBusy) {
 		ui.say(tray.SayBusy, true)
 		return nil
@@ -689,25 +794,28 @@ func uninstallUICmd(dir string) error {
 	if err != nil {
 		return stopped(tray.StepLock, err)
 	}
-	locked := true
-	defer func() {
-		if locked {
-			unlock()
+	defer unlock()
+	// What was checked may have changed while the window was open.
+	if t, err := check(all); err != nil || !samePlace(t, target) {
+		if err == nil {
+			err = errNotInstalled
 		}
-	}()
+		return refuse(err)
+	}
 	shellByUI = true
 	defer func() { shellByUI = false }()
 	if all {
 		var out bytes.Buffer
-		err = uninstallCmd(dir, []string{"-yes"}, strings.NewReader(""), &out)
+		err = uninstallRun(dir, uninstallOpts{yes: true, held: true}, strings.NewReader(""), &out)
 	} else {
 		err = uninstallKeep(dir)
 	}
 	if err != nil {
 		return stopped(tray.StepStop, err)
 	}
+	var left []string
 	if all {
-		if err := clearAgentDir(dir); err != nil {
+		if left, err = clearAgentFiles(dir); err != nil {
 			return stopped(tray.StepSettings, err)
 		}
 	}
@@ -717,37 +825,19 @@ func uninstallUICmd(dir string) error {
 	if err := removeInstall(target, dir); err != nil {
 		return stopped(tray.StepProgram, err)
 	}
-	unlock()
-	locked = false
-	if all || madeDir {
-		os.Remove(dir) // empty now
-	}
-	if err := removeEntryOwned(places, target); err != nil {
+	if err := removeEntryLast(places, target); err != nil {
 		ui.say(tray.SayUninstallLeft, true, ui.step(tray.StepEntry, err))
 		return nil
 	}
 	if all {
+		os.Remove(dir) // only when nothing is left in it
+		if len(left) > 0 {
+			ui.say(tray.SayUninstallLeft, true, ui.step(tray.StepSettings, errLeftInAgentDir(dir, left)))
+			return nil
+		}
 		ui.say(tray.SayUninstalledAll, false)
 	} else {
 		ui.say(tray.SayUninstalled, false, dir)
-	}
-	return nil
-}
-
-// clearAgentDir deletes all in the agent folder but the update lock, which
-// the uninstall holds to the end.
-func clearAgentDir(dir string) error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if n := e.Name(); n == "update.lock" || strings.HasPrefix(n, "update.lock.") {
-			continue
-		}
-		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -776,23 +866,28 @@ func uninstallKeep(dir string) error {
 	return nil
 }
 
-// moveAside and removeFolder are os.Rename and os.RemoveAll; tests make
-// them fail.
+// moveAside and removeFolder move without replacing (moveNoReplace) and
+// delete a folder (os.RemoveAll); tests make them fail.
 var (
-	moveAside    = os.Rename
+	moveAside    = moveNoReplace
 	removeFolder = os.RemoveAll
+	// removeEntryLast is removeEntryOwned, uninstall-ui's last step; tests
+	// see the lock is still held there.
+	removeEntryLast = removeEntryOwned
 )
 
 // removeInstall moves the program at exe out of its folder (a running
 // program can be renamed on its volume, #35) and deletes the folder. When
 // the temp folder is on another volume the move fails and nothing is
 // changed; when the folder cannot be deleted the program is put back, so
-// the uninstall entry still finds it (#88 review). A folder holding the
-// agent's own folder is never deleted.
+// the uninstall entry still finds it (#88 review). Neither move replaces a
+// file: one that came to the install path meanwhile stays, and the program
+// stays in the temp folder with an error that says so. A folder holding
+// the agent's own folder, or held by it, is never deleted.
 func removeInstall(exe, dir string) error {
 	folder := filepath.Dir(exe)
-	if inside(dir, folder) {
-		return fail("the agent folder %s is inside the install folder", "에이전트 폴더 %s가 설치 폴더 안에 있습니다", dir)
+	if overlap(dir, folder) {
+		return errAgentDirInInstall(dir)
 	}
 	gone := filepath.Join(os.TempDir(), fmt.Sprintf("askorus-agent-removed-%d.exe", time.Now().UnixNano()))
 	if err := moveAside(exe, gone); err != nil {
@@ -801,7 +896,7 @@ func removeInstall(exe, dir string) error {
 	if err := removeFolder(folder); err != nil {
 		os.MkdirAll(folder, 0o755)
 		if e := moveAside(gone, exe); e != nil {
-			return errors.Join(err, e)
+			return errors.Join(err, fail("the program was left at %s", "프로그램은 %s에 남았습니다", gone), e)
 		}
 		return err
 	}

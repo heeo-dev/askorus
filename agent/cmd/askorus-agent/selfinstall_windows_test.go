@@ -162,13 +162,12 @@ func TestSelfInstall(t *testing.T) {
 	if err := os.WriteFile(src+":Zone.Identifier", []byte("[ZoneTransfer]\r\nZoneId=3\r\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
 	target := installTarget()
 	folder := filepath.Dir(target)
 	if !strings.HasPrefix(target, os.Getenv("LOCALAPPDATA")) {
 		t.Fatalf("target %s", target)
 	}
-	partly, err := selfInstall(dir, src, target, true, true, ui)
+	partly, err := selfInstall(src, target, true, true, ui)
 	if err != nil || len(partly) > 0 {
 		t.Fatalf("install: %v %v", err, partly)
 	}
@@ -185,7 +184,7 @@ func TestSelfInstall(t *testing.T) {
 	if !userPathHas(folder) {
 		t.Fatal("not on the test PATH")
 	}
-	e, ok := places.ReadEntry()
+	e, ok, _ := places.ReadEntry()
 	if !ok || e.Uninstall != entryCommand(target) || e.Version != version || e.Folder != folder {
 		t.Fatalf("entry %+v %v", e, ok)
 	}
@@ -196,15 +195,15 @@ func TestSelfInstall(t *testing.T) {
 	if got := strings.TrimSpace(readFile(t, filepath.Join(folder, shellMarker))); got != version {
 		t.Fatalf("marker %q", got)
 	}
-	if update.LockHolder(dir) != 0 {
-		t.Fatal("the update lock stays")
+	if ld, _ := installLockDir(); update.LockHolder(ld) != 0 {
+		t.Fatal("the install's lock stays")
 	}
 
 	// Decision C: installed already, nothing is replaced.
 	if err := os.WriteFile(src, []byte("a newer agent"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := selfInstall(dir, src, target, true, true, ui); err == nil {
+	if _, err := selfInstall(src, target, true, true, ui); err == nil {
 		t.Fatal("installed over the installed agent")
 	}
 	if got := readFile(t, target); got != "the agent" {
@@ -215,18 +214,19 @@ func TestSelfInstall(t *testing.T) {
 	// Another update holds the lock: busy, nothing done.
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	other := installTarget()
-	unlock, err := update.Lock(dir, os.Getppid(), func(int) bool { return true }) // a process that runs
+	ld, _ := installLockDir()
+	unlock, err := update.Lock(ld, os.Getppid(), func(int) bool { return true }) // a process that runs
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := selfInstall(dir, src, other, true, true, ui); !errors.Is(err, update.ErrBusy) {
+	if _, err := selfInstall(src, other, true, true, ui); !errors.Is(err, update.ErrBusy) {
 		t.Fatalf("under another's lock: %v", err)
 	}
 	unlock()
 
 	// A copy that does not say the version leaves nothing behind.
 	stubSays(t, "", errors.New("broken"))
-	if _, err := selfInstall(dir, src, other, false, false, ui); err == nil {
+	if _, err := selfInstall(src, other, false, false, ui); err == nil {
 		t.Fatal("a copy that did not run was installed")
 	}
 	if _, err := os.Stat(filepath.Dir(other)); !errors.Is(err, os.ErrNotExist) {
@@ -246,7 +246,7 @@ func TestSelfInstallOwnCopy(t *testing.T) {
 	os.MkdirAll(folder, 0o755)
 	updaters := update.Sibling(target, "windows", "new")
 	os.WriteFile(updaters, []byte("checked by the updater"), 0o755)
-	if _, err := selfInstall(t.TempDir(), src, target, false, false, clickUI{lang: tray.LangEn}); err == nil {
+	if _, err := selfInstall(src, target, false, false, clickUI{lang: tray.LangEn}); err == nil {
 		t.Fatal("installed")
 	}
 	if got := readFile(t, updaters); got != "checked by the updater" {
@@ -270,7 +270,6 @@ func TestSelfInstallOwnCopy(t *testing.T) {
 func TestSelfInstallAtOnce(t *testing.T) {
 	testShell(t)
 	stubSays(t, "askorus-agent "+version, nil)
-	dir := t.TempDir()
 	target := installTarget()
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
@@ -280,7 +279,7 @@ func TestSelfInstallAtOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = selfInstall(dir, src, target, false, false, clickUI{lang: tray.LangEn})
+			_, errs[i] = selfInstall(src, target, false, false, clickUI{lang: tray.LangEn})
 		}()
 	}
 	wg.Wait()
@@ -316,7 +315,7 @@ func TestSelfInstallLeavesOthers(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "a.exe")
 	os.WriteFile(src, []byte("the agent"), 0o755)
 	target := installTarget()
-	partly, err := selfInstall(t.TempDir(), src, target, true, false, clickUI{lang: tray.LangKo})
+	partly, err := selfInstall(src, target, true, false, clickUI{lang: tray.LangKo})
 	if err != nil || len(partly) != 2 {
 		t.Fatalf("install: %v %q", err, partly)
 	}
@@ -326,14 +325,14 @@ func TestSelfInstallLeavesOthers(t *testing.T) {
 	if autostartGet() != other {
 		t.Fatalf("Run value %q", autostartGet())
 	}
-	if e, _ := places.ReadEntry(); e.Name != "x" {
+	if e, _, _ := places.ReadEntry(); e.Name != "x" {
 		t.Fatalf("entry %+v", e)
 	}
 	// Uninstall leaves them too.
 	if err := removeEntryOwned(places, target); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := places.ReadEntry(); !ok {
+	if _, ok, _ := places.ReadEntry(); !ok {
 		t.Fatal("another program's entry was removed")
 	}
 	if err := autostartRemoveOwn(); err != nil || autostartGet() != other {
@@ -411,7 +410,7 @@ func TestSelfInstallRefusesAJunction(t *testing.T) {
 	t.Setenv("LOCALAPPDATA", lad)
 	src := filepath.Join(t.TempDir(), "a.exe")
 	os.WriteFile(src, []byte("x"), 0o755)
-	if _, err := selfInstall(t.TempDir(), src, installTarget(), false, false, clickUI{lang: tray.LangEn}); err == nil {
+	if _, err := selfInstall(src, installTarget(), false, false, clickUI{lang: tray.LangEn}); err == nil {
 		t.Fatal("installed through a junction")
 	}
 	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
@@ -501,7 +500,7 @@ func (r *uiRig) said(t *testing.T) []string {
 // installed says the program, its entry and its Run value are all there.
 func (r *uiRig) installed() bool {
 	_, err := os.Stat(r.target)
-	there, own := entryOwned(r.places, r.target)
+	there, own, _ := entryOwned(r.places, r.target)
 	return err == nil && there && own && runValueFor(autostartGet(), r.target)
 }
 
@@ -510,7 +509,8 @@ func (r *uiRig) installed() bool {
 // the entry stays so it can be run again.
 func TestUninstallUIStops(t *testing.T) {
 	r := newUIRig(t)
-	unlock, err := update.Lock(r.dir, os.Getppid(), func(int) bool { return true })
+	ld, _ := installLockDir()
+	unlock, err := update.Lock(ld, os.Getppid(), func(int) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,7 +529,7 @@ func TestUninstallUIStops(t *testing.T) {
 	if _, err := os.Stat(r.target); err != nil {
 		t.Fatal("the program went though it could not be moved")
 	}
-	if there, own := entryOwned(r.places, r.target); !there || !own {
+	if there, own, _ := entryOwned(r.places, r.target); !there || !own {
 		t.Fatal("the entry went though the program stays")
 	}
 	if r.removeAttempt != 0 {
@@ -545,10 +545,10 @@ func TestUninstallUIStops(t *testing.T) {
 	if got := readFile(t, r.target); got != "installed" {
 		t.Fatalf("the program was not put back: %q", got)
 	}
-	if there, _ := entryOwned(r.places, r.target); !there {
+	if there, _, _ := entryOwned(r.places, r.target); !there {
 		t.Fatal("the entry went though the program stays")
 	}
-	if update.LockHolder(r.dir) != 0 {
+	if update.LockHolder(ld) != 0 {
 		t.Fatal("the lock stays")
 	}
 }
@@ -587,10 +587,10 @@ func TestUninstallUI(t *testing.T) {
 	if _, err := os.Stat(filepath.Dir(r.target)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("the install folder stays")
 	}
-	if there, _ := entryOwned(r.places, r.target); there {
+	if there, _, _ := entryOwned(r.places, r.target); there {
 		t.Fatal("the entry stays")
 	}
-	if there, _ := linkOwned(r.places, r.target); there {
+	if there, _, _ := linkOwned(r.places, r.target); there {
 		t.Fatal("the shortcut stays")
 	}
 	if autostartGet() != "" {
@@ -672,7 +672,7 @@ func TestShellSync(t *testing.T) {
 	official = "1"
 	installedSelf = func() (string, error) { return target, nil }
 	written := func() bool {
-		there, own := entryOwned(places, target)
+		there, own, _ := entryOwned(places, target)
 		return there && own
 	}
 
@@ -686,7 +686,8 @@ func TestShellSync(t *testing.T) {
 		t.Fatalf("a file that is not the installed one wrote the entry: %v", err)
 	}
 	installedSelf = func() (string, error) { return target, nil }
-	unlock, err := update.Lock(dir, os.Getppid(), func(int) bool { return true })
+	ld, _ := installLockDir()
+	unlock, err := update.Lock(ld, os.Getppid(), func(int) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -698,7 +699,7 @@ func TestShellSync(t *testing.T) {
 	if err := shellSyncCmd(); err != nil || !written() {
 		t.Fatalf("not written when free: %v", err)
 	}
-	if update.LockHolder(dir) != 0 {
+	if update.LockHolder(ld) != 0 {
 		t.Fatal("the lock stays")
 	}
 }

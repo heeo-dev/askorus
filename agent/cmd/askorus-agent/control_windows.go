@@ -164,22 +164,40 @@ func autostartRemove() error {
 	return nil
 }
 
-// autostartGet returns the registered command, or "".
+// autostartGet returns the registered command, or "" (none, or it could
+// not be read): for what is shown, never for what is changed.
 func autostartGet() string {
+	v, _, _ := autostartRead()
+	return v
+}
+
+// autostartRead reads the Run value: there is false only when it is
+// surely not there, and a value that cannot be read is an error, so it is
+// never taken for none and replaced (#88 review). A value that is not text
+// is there and is not the agent's command.
+var autostartRead = func() (v string, there bool, err error) {
 	key, err := hkcu(runKey, false)
 	if err != nil {
-		return ""
+		return "", false, err
 	}
 	k, err := registry.OpenKey(registry.CURRENT_USER, key, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return "", false, nil
+	}
 	if err != nil {
-		return ""
+		return "", false, err
 	}
 	defer k.Close()
-	v, _, err := k.GetStringValue(runValueName)
-	if err != nil {
-		return ""
+	v, _, err = k.GetStringValue(runValueName)
+	switch {
+	case errors.Is(err, registry.ErrNotExist):
+		return "", false, nil
+	case errors.Is(err, registry.ErrUnexpectedType):
+		return "", true, nil
+	case err != nil:
+		return "", false, err
 	}
-	return v
+	return v, true, nil
 }
 
 // runValueFor reports whether the Run value v starts exe: the agent's own
@@ -200,20 +218,29 @@ var errAutostartOther = fail("start at sign-in starts another program; it was le
 // autostartSetOwn sets the Run value to exe unless it starts another
 // program (the self-install, #88 review).
 func autostartSetOwn(exe string) error {
-	if v := autostartGet(); v != "" && !runValueFor(v, exe) {
+	v, there, err := autostartRead()
+	if err != nil {
+		return err
+	}
+	if there && !runValueFor(v, exe) {
 		return errAutostartOther
 	}
 	return autostartSet(exe)
 }
 
 // autostartRemoveOwn removes the Run value only when it starts this
-// program (uninstall, #88 review).
+// program (uninstall, #88 review); a value that cannot be read is left
+// and said.
 func autostartRemoveOwn() error {
 	exe, err := ownExe()
 	if err != nil {
 		return err
 	}
-	if v := autostartGet(); v == "" || !runValueFor(v, exe) {
+	v, there, err := autostartRead()
+	if err != nil {
+		return err
+	}
+	if !there || !runValueFor(v, exe) {
 		return nil
 	}
 	return autostartRemove()

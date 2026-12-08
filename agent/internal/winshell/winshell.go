@@ -256,22 +256,38 @@ func (p Places) WriteEntry(e Entry) error {
 	return nil
 }
 
-// ReadEntry reads the uninstall entry; false when there is none.
-func (p Places) ReadEntry() (Entry, bool) {
+// ReadEntry reads the uninstall entry; false when there surely is none. An
+// entry that cannot be read is an error, never taken for none (#88
+// review); a value of another type reads as empty.
+func (p Places) ReadEntry() (Entry, bool, error) {
 	key, err := p.Key(UninstallKey)
 	if err != nil {
-		return Entry{}, false
+		return Entry{}, false, err
 	}
 	k, err := registry.OpenKey(registry.CURRENT_USER, key, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return Entry{}, false, nil
+	}
 	if err != nil {
-		return Entry{}, false
+		return Entry{}, false, err
 	}
 	defer k.Close()
-	get := func(name string) string { v, _, _ := k.GetStringValue(name); return v }
+	var failed error
+	get := func(name string) string {
+		v, _, err := k.GetStringValue(name)
+		if err != nil && !errors.Is(err, registry.ErrNotExist) && !errors.Is(err, registry.ErrUnexpectedType) && failed == nil {
+			failed = err
+		}
+		return v
+	}
 	size, _, _ := k.GetIntegerValue("EstimatedSize")
-	return Entry{Name: get("DisplayName"), Version: get("DisplayVersion"), Publisher: get("Publisher"),
+	e := Entry{Name: get("DisplayName"), Version: get("DisplayVersion"), Publisher: get("Publisher"),
 		Folder: get("InstallLocation"), Icon: get("DisplayIcon"), Uninstall: get("UninstallString"), URL: get("URLInfoAbout"),
-		SizeKB: uint32(size)}, true
+		SizeKB: uint32(size)}
+	if failed != nil {
+		return Entry{}, true, failed
+	}
+	return e, true, nil
 }
 
 // RemoveEntry deletes the uninstall entry; none is not an error.

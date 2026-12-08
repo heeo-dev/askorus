@@ -76,7 +76,7 @@ func TestLinkRoundTrip(t *testing.T) {
 
 func TestEntry(t *testing.T) {
 	p := testPlaces(t)
-	if _, ok := p.ReadEntry(); ok {
+	if _, ok, err := p.ReadEntry(); ok || err != nil {
 		t.Fatal("an entry before writing")
 	}
 	e := Entry{Name: "Askorus PC agent", Version: "0.7.0", Publisher: "Askorus", Folder: `C:\x`, Icon: `C:\x\a.exe`,
@@ -84,7 +84,7 @@ func TestEntry(t *testing.T) {
 	if err := p.WriteEntry(e); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := p.ReadEntry(); !ok || got != e {
+	if got, ok, err := p.ReadEntry(); !ok || err != nil || got != e {
 		t.Fatalf("read %+v %v", got, ok)
 	}
 	// It is under the test key, not the real one.
@@ -97,7 +97,7 @@ func TestEntry(t *testing.T) {
 	if err := p.RemoveEntry(); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := p.ReadEntry(); ok {
+	if _, ok, err := p.ReadEntry(); ok || err != nil {
 		t.Fatal("the entry stays")
 	}
 	if err := p.RemoveEntry(); err != nil {
