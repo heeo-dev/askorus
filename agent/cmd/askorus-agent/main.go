@@ -482,6 +482,15 @@ func serve(dir string, args []string) error {
 	}
 	pairer := &pairing.Pairer{Dir: dir, Devices: store, Confirm: screenConfirm()}
 	updater := newPhoneUpdater(dir, store, logger, func() { handOverOnce.Do(func() { close(handedOver) }) })
+	// The taskbar icon, once it runs (below): the phone then points to it
+	// instead of a terminal (#59, decision S).
+	var icon *trayHost
+	desktop := func() *api.DesktopInfo {
+		if icon != nil && icon.up.Load() {
+			return &api.DesktopInfo{Tray: true}
+		}
+		return nil
+	}
 	apiSrv := api.New(api.Options{
 		Version:         version,
 		Hostname:        host,
@@ -508,6 +517,7 @@ func serve(dir string, args []string) error {
 		Uploads:          photos,
 		Made:             madeStore,
 		Updater:          updater,
+		Desktop:          desktop,
 	})
 	// The API listens inside the tailnet only: no port is opened on the
 	// PC's own addresses, not even 127.0.0.1.
@@ -540,7 +550,6 @@ func serve(dir string, args []string) error {
 	var quitOnce sync.Once
 	trayCtx, stopTray := context.WithCancel(ctx)
 	defer stopTray()
-	var icon *trayHost
 	if trayMayRun() {
 		icon = startTray(trayCtx, &trayDeps{dir: dir, port: cfg.Port, announce: announce, logger: logger, watch: watch, store: store, pairer: pairer,
 			adapters: append([]core.Adapter{adapter}, askOnly...), updater: updater, work: apiSrv,

@@ -161,3 +161,21 @@ func TestHoldRefusesNewWork(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// R-253: /v1/info says desktop.tray while the taskbar icon runs (#59,
+// decision S); without it, and on an agent without the option, desktop is
+// left out, so the phone keeps the terminal words.
+func TestInfoSaysDesktop(t *testing.T) {
+	var tray *DesktopInfo
+	e := newEnv(t, fakeAdapter{}, func(o *Options) { o.Desktop = func() *DesktopInfo { return tray } })
+	if _, body := infoOf(t, e); strings.Contains(body, `"desktop"`) {
+		t.Fatalf("no icon: %s", body)
+	}
+	tray = &DesktopInfo{Tray: true}
+	if info, body := infoOf(t, e); info.Desktop == nil || !info.Desktop.Tray || !strings.Contains(body, `"desktop":{"tray":true}`) {
+		t.Fatalf("icon: %s", body)
+	}
+	if _, body := infoOf(t, newEnv(t, fakeAdapter{}, nil)); strings.Contains(body, `"desktop"`) {
+		t.Fatalf("no option: %s", body)
+	}
+}

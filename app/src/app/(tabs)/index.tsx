@@ -32,7 +32,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Keyboard, Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, View, type ViewInstance } from 'react-native';
 
-import { agentName, signInNote } from '@/api/agents';
+import { agentName, onTray, signInNote } from '@/api/agents';
 import type { AgentClient } from '@/api/client';
 import { openRemoteUrl } from '@/api/remoteUrl';
 import { type Info, type Run, type RunPart, type Tier, tiers } from '@/api/types';
@@ -971,7 +971,7 @@ export default function Ask() {
 
   // An AI that can answer but whose sign-in needs the person says so under its model (#60).
   const noteOf = (agent: string): AISheetRow['note'] => {
-    const n = canAsk(agent) ? signInNote(info?.agents.find((x) => x.agent === agent)) : undefined;
+    const n = canAsk(agent) ? signInNote(info?.agents.find((x) => x.agent === agent), onTray(info)) : undefined;
     return n ? { tone: n.ends ? 'sub' : 'danger', text: n.text } : undefined;
   };
 

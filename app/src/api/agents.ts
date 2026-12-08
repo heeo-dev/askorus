@@ -2,7 +2,7 @@
 // the same in every language.
 
 import { currentLang, has, t } from '../i18n';
-import type { AdapterInfo } from './types';
+import type { AdapterInfo, Info } from './types';
 
 /** aiGuideUrl is the README's section on installing and signing in to the AI programs, in the app's language. */
 export function aiGuideUrl(): string {
@@ -32,10 +32,28 @@ export function loginDay(iso?: string): string {
  * show as they are. A notice the PC gives a hint for has words of its own
  * (#62: Claude Code on a Mac whose agent was started over SSH).
  */
-export function noticeText(code: string, a: Pick<AdapterInfo, 'loginExpiresAt' | 'signInHint'>): string {
+export function noticeText(code: string, a: Pick<AdapterInfo, 'loginExpiresAt' | 'signInHint'>, tray = false): string {
   const hinted = a.signInHint ? `notice.${code}_${a.signInHint}` : '';
-  const key = hinted && has(hinted) ? hinted : `notice.${code}`;
+  const key = hinted && has(hinted) ? hinted : trayKey(`notice.${code}`, tray);
   return has(key) ? t(key, { date: loginDay(a.loginExpiresAt) }) : code;
+}
+
+/**
+ * onTray: the PC's Askorus icon runs, with its setup window (#59, decision
+ * S). An older agent never says so, and the phone keeps the terminal words.
+ */
+export function onTray(info?: Pick<Info, 'desktop'> | null): boolean {
+  return info?.desktop?.tray === true;
+}
+
+/**
+ * trayKey is key's words for a PC whose Askorus icon runs (`<key>_tray`:
+ * the setup window instead of a terminal) when tray and the app has them,
+ * else key. Antigravity's sign-in has none: the window does not start it.
+ */
+export function trayKey(key: string, tray: boolean): string {
+  const k = `${key}_tray`;
+  return tray && has(k) ? k : key;
 }
 
 /** noticeIsNote: a notice that warns ahead (a sign-in that ends soon), not one that says the AI is broken. */
@@ -53,7 +71,7 @@ export function signInNotice(code: string): boolean {
  * needs the person (#60): the connection check's words, and ends whether it
  * only ends soon (a heads-up) rather than being signed out already.
  */
-export function signInNote(a: AdapterInfo | undefined): { text: string; ends: boolean } | undefined {
+export function signInNote(a: AdapterInfo | undefined, tray = false): { text: string; ends: boolean } | undefined {
   const code = a?.notices?.find(signInNotice);
-  return a && code ? { text: noticeText(code, a), ends: noticeIsNote(code) } : undefined;
+  return a && code ? { text: noticeText(code, a, tray), ends: noticeIsNote(code) } : undefined;
 }

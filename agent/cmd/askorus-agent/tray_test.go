@@ -977,3 +977,25 @@ func TestTrayHostWaitUpTo(t *testing.T) {
 		t.Fatal("the host did not stop")
 	}
 }
+
+// R-253: the host says whether an icon runs (/v1/info's desktop.tray):
+// while one does, not after it ended or was turned off.
+func TestTrayHostUp(t *testing.T) {
+	r := newHostRig(t, false)
+	if r.h.up.Load() {
+		t.Fatal("up before an icon")
+	}
+	c := r.next(t)
+	c.state(t)
+	if !r.h.up.Load() {
+		t.Fatal("not up with an icon")
+	}
+	r.wanted.Store(false)
+	deadline := time.Now().Add(3 * time.Second)
+	for r.h.up.Load() {
+		if time.Now().After(deadline) {
+			t.Fatal("still up with the icon off")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
