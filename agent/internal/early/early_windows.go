@@ -41,7 +41,8 @@ func facts() Facts {
 	f.Window = w != 0
 	in, _ := syscall.GetStdHandle(syscall.STD_INPUT_HANDLE)
 	out, _ := syscall.GetStdHandle(syscall.STD_OUTPUT_HANDLE)
-	f.In, f.Out = kind(in), kind(out)
+	errOut, _ := syscall.GetStdHandle(syscall.STD_ERROR_HANDLE)
+	f.In, f.Out, f.Err = kind(in), kind(out), kind(errOut)
 	var si syscall.StartupInfo
 	if syscall.GetStartupInfo(&si) == nil && si.Flags&syscall.STARTF_USESHOWWINDOW != 0 {
 		const swShowMinimized, swMinimize, swShowMinNoActive = 2, 6, 7

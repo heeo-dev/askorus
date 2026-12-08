@@ -25,9 +25,13 @@ type Facts struct {
 	// (CREATE_NO_WINDOW, as the relaunch does) is alone on a console too:
 	// without this the relaunched program would relaunch itself without end
 	// (the probe's trap 2).
-	Window  bool
-	In, Out string // the kinds of standard input and output
-	Args    []string
+	Window bool
+	// In, Out and Err are the kinds of standard input, output and error. A
+	// program relaunched gets new ones, so a program with any of them
+	// pointed elsewhere (2>log.txt in a console of its own) is not
+	// relaunched (#88 review).
+	In, Out, Err string
+	Args         []string
 	// Minimized says it was started minimized, as the Start menu shortcut
 	// the agent makes does.
 	Minimized bool
@@ -50,15 +54,15 @@ var Launch string
 
 // Relaunch says how a program with facts f was opened when it should start
 // itself again without a console window; "" when it should not. That is
-// when it is alone on a console with a window, its standard input and
-// output are that console, and it has no argument (a double click) or only
+// when it is alone on a console with a window, its standard input, output
+// and error are that console, and it has no argument (a double click) or only
 // start (the Start menu shortcut and the logon entry). In a terminal
 // another process (the shell) shares the console; with a pipe or a file
 // the handles are not the console; started without a window there is no
 // window. Every other command (serve, update-finish, version, the dialogs,
 // tray-ui) is never relaunched.
 func Relaunch(f Facts) string {
-	if f.Console != 1 || !f.Window || f.In != KindConsole || f.Out != KindConsole {
+	if f.Console != 1 || !f.Window || f.In != KindConsole || f.Out != KindConsole || f.Err != KindConsole {
 		return ""
 	}
 	switch {

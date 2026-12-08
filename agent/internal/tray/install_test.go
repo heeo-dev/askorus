@@ -12,9 +12,18 @@ import (
 func TestInstallTextsComplete(t *testing.T) {
 	for _, lang := range []string{LangKo, LangEn} {
 		v := reflect.ValueOf(installTexts[lang])
+		var all []string
+		var names []string
 		for i := range v.NumField() {
-			s := v.Field(i).String()
-			name := v.Type().Field(i).Name
+			if v.Field(i).Kind() == reflect.String {
+				all, names = append(all, v.Field(i).String()), append(names, v.Type().Field(i).Name)
+			}
+		}
+		for _, step := range []string{StepPath, StepAutostart, StepShell, StepStop, StepSettings, StepShortcut, StepProgram, StepEntry, StepLock} {
+			all, names = append(all, installTexts[lang].steps[step]), append(names, "step "+step)
+		}
+		for i, s := range all {
+			name := names[i]
 			if s == "" {
 				t.Errorf("%s %s is empty", lang, name)
 			}
@@ -56,6 +65,7 @@ func TestInstallSay(t *testing.T) {
 		SayInstallPartly: {"steps"}, SayStartFailed: {"why"}, SayNewerFile: {"0.7.1", "0.7.0"},
 		SayOldInstall: {"0.4.0", "irm x | iex"}, SayBrokenInstall: {"askorus-agent.exe", "irm x | iex"},
 		SayBusy: nil, SayRunning: nil, SayUninstalled: {`C:\x`}, SayUninstalledAll: nil, SayUninstallLeft: {"left"}, SayFailed: {"why"},
+		SayUninstallRefused: {"why"}, SayUninstallStopped: {"step: why"},
 	}
 	for _, lang := range []string{LangKo, LangEn} {
 		for kind, args := range kinds {
@@ -107,5 +117,15 @@ func TestLayoutForm(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A step has a name in each language; an unknown one is said as it is.
+func TestInstallStep(t *testing.T) {
+	if InstallStep(LangKo, StepPath) == InstallStep(LangEn, StepPath) {
+		t.Error("the step has one name in both languages")
+	}
+	if got := InstallStep(LangKo, "nope"); got != "nope" {
+		t.Errorf("unknown step %q", got)
 	}
 }

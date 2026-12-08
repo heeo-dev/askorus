@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -114,18 +115,25 @@ func autostartCommand(exe string) string {
 	return `"` + exe + `" start`
 }
 
-// hkcu is the HKCU key path for path: under the test key of
-// ASKORUS_TEST_REG_ROOT in a test run (shellPlaces), else path itself. The
-// self-install IT sets it, so the Run value and PATH it writes are its own.
-func hkcu(path string) (string, error) {
-	if os.Getenv(noNodeEnv) != "1" || os.Getenv(testRegEnv) == "" {
+// hkcu is the HKCU key path for path. A real run uses this user's keys. A
+// test run (no Tailscale node) uses the test key of ASKORUS_TEST_REG_ROOT
+// when its build takes test places (selfTest); without one it may read
+// this user's keys but never write them (#88 review).
+func hkcu(path string, write bool) (string, error) {
+	if os.Getenv(noNodeEnv) != "1" {
 		return path, nil
 	}
-	return winshell.Places{RegPrefix: os.Getenv(testRegEnv)}.Key(path)
+	if root := os.Getenv(testRegEnv); root != "" && selfTest() {
+		return winshell.Places{RegPrefix: root}.Key(path)
+	}
+	if write {
+		return "", errors.New("a test run does not write this user's registry")
+	}
+	return path, nil
 }
 
 func autostartSet(exe string) error {
-	key, err := hkcu(runKey)
+	key, err := hkcu(runKey, true)
 	if err != nil {
 		return err
 	}
@@ -138,7 +146,7 @@ func autostartSet(exe string) error {
 }
 
 func autostartRemove() error {
-	key, err := hkcu(runKey)
+	key, err := hkcu(runKey, true)
 	if err != nil {
 		return err
 	}
@@ -158,7 +166,7 @@ func autostartRemove() error {
 
 // autostartGet returns the registered command, or "".
 func autostartGet() string {
-	key, err := hkcu(runKey)
+	key, err := hkcu(runKey, false)
 	if err != nil {
 		return ""
 	}
@@ -172,6 +180,63 @@ func autostartGet() string {
 		return ""
 	}
 	return v
+}
+
+// runValueFor reports whether the Run value v starts exe: the agent's own
+// value is `"<exe>" start` (autostartCommand).
+func runValueFor(v, exe string) bool {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(v), `"`)
+	if !ok {
+		return false
+	}
+	p, args, ok := strings.Cut(rest, `"`)
+	return ok && strings.TrimSpace(args) == "start" && sameFile(p, exe)
+}
+
+// errAutostartOther: the Run value starts another program, so it is left.
+var errAutostartOther = fail("start at sign-in starts another program; it was left as it is",
+	"로그인할 때 켜기가 다른 프로그램을 켜고 있어 그대로 두었습니다")
+
+// autostartSetOwn sets the Run value to exe unless it starts another
+// program (the self-install, #88 review).
+func autostartSetOwn(exe string) error {
+	if v := autostartGet(); v != "" && !runValueFor(v, exe) {
+		return errAutostartOther
+	}
+	return autostartSet(exe)
+}
+
+// autostartRemoveOwn removes the Run value only when it starts this
+// program (uninstall, #88 review).
+func autostartRemoveOwn() error {
+	exe, err := ownExe()
+	if err != nil {
+		return err
+	}
+	if v := autostartGet(); v == "" || !runValueFor(v, exe) {
+		return nil
+	}
+	return autostartRemove()
+}
+
+// longPath is p with its short (8.3) names spelled out; p when that fails.
+func longPath(p string) string {
+	in, err := windows.UTF16PtrFromString(p)
+	if err != nil {
+		return p
+	}
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetLongPathName(in, &buf[0], uint32(len(buf)))
+	if err != nil || n == 0 || int(n) > len(buf) {
+		return p
+	}
+	return windows.UTF16ToString(buf[:n])
+}
+
+// sameFile reports whether a and b name the same file path, short names
+// spelled out.
+func sameFile(a, b string) bool {
+	return samePlace(a, b) || samePlace(longPath(a), longPath(b))
 }
 
 // This user's PATH lives in HKCU\Environment. Its value type is kept
@@ -190,7 +255,7 @@ func expandEnv(s string) string {
 }
 
 func userPath() (string, uint32, error) {
-	key, err := hkcu(envKey)
+	key, err := hkcu(envKey, false)
 	if err != nil {
 		return "", 0, err
 	}
@@ -210,7 +275,7 @@ func userPath() (string, uint32, error) {
 }
 
 func setUserPath(v string, typ uint32) error {
-	key, err := hkcu(envKey)
+	key, err := hkcu(envKey, true)
 	if err != nil {
 		return err
 	}

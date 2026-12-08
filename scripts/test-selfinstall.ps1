@@ -16,7 +16,12 @@
 # runs it (a console window of its own, minimized) starts itself again
 # without the window once and does not loop (R-216); uninstall-ui removes all it made and keeps
 # the settings unless asked; an old or broken install is left as it is
-# with the install line.
+# with the install line. From the review of #88: a plain go build (no
+# official mark) installs nothing and a file that is not the installed one
+# cannot uninstall; another program's Run value is left through install
+# and uninstall; two installs at once install one whole file and leave no
+# copy; an install place reached through a junction is refused and nothing
+# is written through it.
 # Nothing of the real install is touched: the install place (LOCALAPPDATA),
 # the agent folder (ASKORUS_AGENT_DIR, with a port of its own), the temp
 # folder, the Start menu (ASKORUS_TEST_START_MENU) and the registry
@@ -136,13 +141,18 @@ foreach ($k in 'ASKORUS_AGENT_DIR', 'ASKORUS_TEST_NO_TAILNET', 'ASKORUS_TEST_TRA
     $saved[$k] = [Environment]::GetEnvironmentVariable($k)
 }
 try {
-    Write-Output '== build test releases (9.1.0, 9.1.1) and an old one (0.4.9)'
+    Write-Output '== build test releases (9.1.0, 9.1.1), an old one (0.4.9) and a plain build'
+    # As release.ps1 marks them (main.official), and taking the test places
+    # (main.testSeams, never in a release). The plain build says a release
+    # version but is not marked: it must not install itself.
     $env:CGO_ENABLED = '0'
     $built = $true
     Push-Location $agentSrc
     try {
-        foreach ($v in '9.1.0', '9.1.1', '0.4.9') {
-            $out = & go build -trimpath -tags ts_omit_peerapiserver,ts_omit_c2n,ts_omit_logtail -ldflags "-X main.version=$v" -o (Join-Path $up "$v.exe") ./cmd/askorus-agent 2>&1
+        foreach ($v in '9.1.0', '9.1.1', '0.4.9', 'plain') {
+            $flags = "-X main.version=$v -X main.official=1 -X main.testSeams=1"
+            if ($v -eq 'plain') { $flags = '-X main.version=9.1.0 -X main.testSeams=1' }
+            $out = & go build -trimpath -tags ts_omit_peerapiserver,ts_omit_c2n,ts_omit_logtail -ldflags $flags -o (Join-Path $up "$v.exe") ./cmd/askorus-agent 2>&1
             if ($LASTEXITCODE -ne 0) { $built = $false; $out | ForEach-Object { "        $_" } }
         }
     } finally { Pop-Location }
@@ -164,6 +174,16 @@ try {
     $env:ASKORUS_TEST_REG_ROOT = $reg
     $env:ASKORUS_TEST_START_MENU = $menu
     $env:ASKORUS_TEST_UI_LOG = $ui
+
+    Write-Output '== a plain go build and a file that is not installed change nothing'
+    $out = Click (Join-Path $up 'plain.exe') 'ok'
+    Check 'a plain build says it is for development' ((Said 'dev-build') -and ((Forms) -eq 0)) ((UI) + $out)
+    ClearUI
+    $env:ASKORUS_TEST_UI_ANSWER = 'ok'
+    try { $out = & $dl uninstall-ui 2>&1 | ForEach-Object { "$_" } } finally { Remove-Item Env:ASKORUS_TEST_UI_ANSWER }
+    Check 'uninstall-ui of a downloaded file is refused' ((Said 'uninstall-refused') -and ((Forms) -eq 0)) ((UI) + $out)
+    Check 'nothing installed' (-not (Test-Path $folder) -and -not (Test-Path $link) -and -not (Test-Path "HKCU:\$reg")) $null
+    ClearUI
 
     Write-Output '== Cancel installs nothing'
     $out = Click $dl 'cancel'
@@ -283,6 +303,53 @@ try {
     Check 'said so' (Said 'uninstalled-all') ((UI) + $out)
     Check 'the agent folder is gone' (WaitFor { -not (Test-Path $agentDir) } 10) (Get-ChildItem $agentDir -ErrorAction SilentlyContinue)
     Check 'the install folder is gone' (-not (Test-Path $folder)) $null
+
+    Write-Output '== the Run value of another program is left (#88 review)'
+    New-Item -Path $regRun -Force | Out-Null
+    $otherRun = '"C:\Other\askorus-agent.exe" start'
+    New-ItemProperty -Path $regRun -Name 'Askorus Agent' -Value $otherRun -Force | Out-Null
+    New-Item -ItemType Directory -Path $agentDir -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $agentDir 'agent.json'), $cfg, (New-Object Text.UTF8Encoding $false))
+    ClearUI
+    $out = Click $dl 'ok'
+    Check 'installed, start at sign-in left as it was' ((Said 'install-partly') -and ((RegValue $regRun 'Askorus Agent') -eq $otherRun)) ((UI) + $out)
+    Check 'the agent runs' (WaitFor { Running } 20) (AgentLog)
+    ClearUI
+    $out = UninstallUI 'ok' ''
+    Check 'uninstalled' (Said 'uninstalled') ((UI) + $out)
+    Check 'and the other Run value stays' ((RegValue $regRun 'Askorus Agent') -eq $otherRun) $null
+    Remove-ItemProperty -Path $regRun -Name 'Askorus Agent'
+
+    Write-Output '== two installs at once: one installs, nothing is replaced (#88 review)'
+    $new = Join-Path $T 'Downloads\new.exe'
+    Copy-Item (Join-Path $up '9.1.1.exe') $new -Force
+    ClearUI
+    $env:ASKORUS_LAUNCH = 'click'
+    $env:ASKORUS_TEST_UI_ANSWER = 'ok'
+    $env:ASKORUS_TEST_UI_CHECKS = '00'
+    try {
+        $p1 = Start-Process -FilePath $dl -NoNewWindow -PassThru
+        $p2 = Start-Process -FilePath $new -NoNewWindow -PassThru
+    } finally { Remove-Item Env:ASKORUS_LAUNCH, Env:ASKORUS_TEST_UI_ANSWER, Env:ASKORUS_TEST_UI_CHECKS -ErrorAction SilentlyContinue }
+    Check 'both end' (WaitFor { $p1.HasExited -and $p2.HasExited } 90) $null
+    $h = ''
+    if (Test-Path $uexe) { $h = Hash $uexe }
+    Check 'one installed' (@(UI | Where-Object { $_ -like 'say installed *' }).Count -eq 1) (UI)
+    Check 'it is one of the two files, whole' (($h -eq (Hash $dl)) -or ($h -eq (Hash $new))) $h
+    Check 'no copy is left' (@(Get-ChildItem $folder -Filter 'askorus-agent.install-*.exe').Count -eq 0) (Get-ChildItem $folder)
+    & $uexe shutdown 2>&1 | Out-Null
+
+    Write-Output '== an install folder reached through a junction is not installed into (#88 review)'
+    $ladJ = Join-Path $T 'lad-junction'
+    $elsewhere = Join-Path $T 'elsewhere'
+    New-Item -ItemType Directory -Path $ladJ, $elsewhere | Out-Null
+    cmd /c mklink /J (Join-Path $ladJ 'Programs') $elsewhere | Out-Null
+    $env:LOCALAPPDATA = $ladJ
+    ClearUI
+    try { $out = Click $dl 'ok' } finally { $env:LOCALAPPDATA = $lad }
+    Check 'refused' (Said 'install-failed') ((UI) + $out)
+    Check 'nothing written through it' (@(Get-ChildItem -Recurse $elsewhere).Count -eq 0) (Get-ChildItem -Recurse $elsewhere)
+    cmd /c rmdir (Join-Path $ladJ 'Programs') | Out-Null
 } finally {
     if (Test-Path $uexe) { & $uexe shutdown 2>&1 | Out-Null }
     foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }

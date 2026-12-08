@@ -417,9 +417,10 @@ func checkCmd(dir string, out io.Writer) error {
 
 // uninstallAutostart, uninstallPath and uninstallJudgeCleanup are
 // replaced in tests so they never touch the real logon entry or PATH, or
-// run the real opencode against the real judge folder.
+// run the real opencode against the real judge folder. uninstallAutostart
+// removes the logon entry only when it starts this program (#88 review).
 var (
-	uninstallAutostart    = autostartRemove
+	uninstallAutostart    = autostartRemoveOwn
 	uninstallPath         = userPathRemove
 	uninstallJudgeCleanup = cleanupJudgeFolder
 )
@@ -458,6 +459,13 @@ func uninstallCmd(dir string, args []string, in io.Reader, out io.Writer) error 
 	all := fs.Bool("all", false, "also delete settings and logs (the whole agent folder)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	// The folder -all deletes is checked before anything is changed: it can
+	// be any folder ASKORUS_AGENT_DIR names (#88 review).
+	if *all {
+		if err := agentDirDeletable(dir); err != nil {
+			return err
+		}
 	}
 	cfg, err := config.Load(dir)
 	if err != nil {
