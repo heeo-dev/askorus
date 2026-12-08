@@ -364,6 +364,7 @@ func serve(dir string, args []string) error {
 	if claude.SelfElevated() {
 		return errElevated()
 	}
+	cleanRemoved() // what an earlier uninstall left in the temp folder
 	cfg, err := config.Load(dir)
 	if err != nil {
 		return err

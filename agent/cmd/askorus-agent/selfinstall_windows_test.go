@@ -718,3 +718,39 @@ func TestShellSync(t *testing.T) {
 		t.Fatal("a lock stays")
 	}
 }
+
+// R-259 (security check after #89): the program an uninstall moved to the
+// temp folder is deleted at the next serve or install; nothing else there
+// is, and a folder with the name stays.
+func TestCleanRemoved(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMP", tmp)
+	t.Setenv("TEMP", tmp)
+	left := filepath.Join(tmp, removedPrefix+"123.exe")
+	other := filepath.Join(tmp, "askorus-agent.exe")
+	dirLike := filepath.Join(tmp, removedPrefix+"9.exe")
+	os.WriteFile(left, []byte("MZ"), 0o755)
+	os.WriteFile(other, []byte("MZ"), 0o755)
+	os.Mkdir(dirLike, 0o755)
+	cleanRemoved()
+	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the removed program stayed: %v", err)
+	}
+	for _, p := range []string{other, dirLike} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s went", p)
+		}
+	}
+	// removeInstall names what it leaves so that cleanRemoved finds it.
+	r := newUIRig(t)
+	if err := removeInstall(r.target, r.dir); err != nil {
+		t.Fatal(err)
+	}
+	if found, _ := filepath.Glob(filepath.Join(os.TempDir(), removedPrefix+"*.exe")); len(found) != 1 {
+		t.Fatalf("left %v", found)
+	}
+	cleanRemoved()
+	if found, _ := filepath.Glob(filepath.Join(os.TempDir(), removedPrefix+"*.exe")); len(found) != 0 {
+		t.Fatalf("still %v", found)
+	}
+}
