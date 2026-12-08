@@ -53,6 +53,9 @@ func startCmd(dir string, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if startFromClick(dir, cfg.Port) {
+		return nil
+	}
 	if agentRunning(cfg.Port) {
 		say(out, m("the agent already runs", "에이전트가 이미 돌고 있습니다"))
 		return nil
@@ -542,6 +545,9 @@ func uninstallCmd(dir string, args []string, in io.Reader, out io.Writer) error 
 		if _, err := uninstallPath(exeFolder); err != nil {
 			return err
 		}
+	}
+	if err := uninstallShell(); err != nil {
+		say(out, m("could not remove the Start menu shortcut or the Settings › Apps entry (%v)", "시작 메뉴 바로 가기나 '설정 › 앱' 항목을 지우지 못했습니다 (%v)", err))
 	}
 	for _, f := range []string{devices.FileName, "pairing.json", "pairing-request.json", "pairing-decision.json", "pairing-result.json", "pairing-alive", "pairing-used.json", "pairing-qr.png"} {
 		os.Remove(filepath.Join(dir, f))

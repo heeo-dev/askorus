@@ -66,7 +66,7 @@ func TestWordsComplete(t *testing.T) {
 func TestNote(t *testing.T) {
 	for _, lang := range []string{LangKo, LangEn} {
 		for _, kind := range []string{NoteNewer, NoteUpToDate, NoteCheckFailed, NoteUpdateRefused, NoteUpdateChanged,
-			NoteUpdateFailedRecently, NoteUpdateOff, NoteNoLoginLink, NoteAutostartFailed, NoteFailed, "nope"} {
+			NoteUpdateFailedRecently, NoteUpdateOff, NoteNoLoginLink, NoteAutostartFailed, NoteFailed, NoteStarted, "nope"} {
 			n := Note(lang, kind, "0.7.1")
 			if n.Title == "" || n.Text == "" || len(utf16.Encode([]rune(n.Text))) > NoticeTextMax {
 				t.Errorf("%s %s: %+v", lang, kind, n)

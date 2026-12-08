@@ -231,6 +231,11 @@ func checkLayout(t *testing.T, name string, l Layout, m Measure) {
 			t.Errorf("%s: %s %+v outside %dx%d", name, c.Name, c, l.W, l.H)
 		}
 		switch c.Kind {
+		case KindCheck:
+			// The box takes 20 px at 96 DPI left of the label.
+			if w, h := m(c.Text, c.Font, c.W-20*l.W/max(l.W, 1)); w > c.W || h > c.H {
+				t.Errorf("%s: %s %q (%dx%d) does not fit %dx%d", name, c.Name, c.Text, w, h, c.W, c.H)
+			}
 		case KindButton, KindMark:
 			if w, h := m(c.Text, c.Font, 0); w > c.W || h > c.H {
 				t.Errorf("%s: %s %q (%dx%d) does not fit %dx%d", name, c.Name, c.Text, w, h, c.W, c.H)
@@ -245,7 +250,7 @@ func checkLayout(t *testing.T, name string, l Layout, m Measure) {
 				t.Errorf("%s: %s and %s overlap", name, c.Name, d.Name)
 			}
 		}
-		if c.Kind == KindButton && c.Action != ActionClose && (c.Action < 0 || c.Action >= len(l.Actions)) {
+		if c.Kind == KindButton && c.Action != ActionClose && c.Action != ActionOK && (c.Action < 0 || c.Action >= len(l.Actions)) {
 			t.Errorf("%s: %s has action %d of %d", name, c.Name, c.Action, len(l.Actions))
 		}
 	}

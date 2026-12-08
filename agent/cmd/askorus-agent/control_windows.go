@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/heeo-dev/askorus/agent/internal/logx"
+	"github.com/heeo-dev/askorus/agent/internal/winshell"
 )
 
 // The background agent is controlled through a named event in this logon
@@ -113,8 +114,22 @@ func autostartCommand(exe string) string {
 	return `"` + exe + `" start`
 }
 
+// hkcu is the HKCU key path for path: under the test key of
+// ASKORUS_TEST_REG_ROOT in a test run (shellPlaces), else path itself. The
+// self-install IT sets it, so the Run value and PATH it writes are its own.
+func hkcu(path string) (string, error) {
+	if os.Getenv(noNodeEnv) != "1" || os.Getenv(testRegEnv) == "" {
+		return path, nil
+	}
+	return winshell.Places{RegPrefix: os.Getenv(testRegEnv)}.Key(path)
+}
+
 func autostartSet(exe string) error {
-	k, _, err := registry.CreateKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)
+	key, err := hkcu(runKey)
+	if err != nil {
+		return err
+	}
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, key, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
@@ -123,7 +138,14 @@ func autostartSet(exe string) error {
 }
 
 func autostartRemove() error {
-	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)
+	key, err := hkcu(runKey)
+	if err != nil {
+		return err
+	}
+	k, err := registry.OpenKey(registry.CURRENT_USER, key, registry.SET_VALUE)
+	if errors.Is(err, registry.ErrNotExist) && key != runKey {
+		return nil // a test key with no Run value yet
+	}
 	if err != nil {
 		return err
 	}
@@ -136,7 +158,11 @@ func autostartRemove() error {
 
 // autostartGet returns the registered command, or "".
 func autostartGet() string {
-	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE)
+	key, err := hkcu(runKey)
+	if err != nil {
+		return ""
+	}
+	k, err := registry.OpenKey(registry.CURRENT_USER, key, registry.QUERY_VALUE)
 	if err != nil {
 		return ""
 	}
@@ -164,7 +190,14 @@ func expandEnv(s string) string {
 }
 
 func userPath() (string, uint32, error) {
-	k, err := registry.OpenKey(registry.CURRENT_USER, envKey, registry.QUERY_VALUE)
+	key, err := hkcu(envKey)
+	if err != nil {
+		return "", 0, err
+	}
+	k, err := registry.OpenKey(registry.CURRENT_USER, key, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) && key != envKey {
+		return "", registry.EXPAND_SZ, nil // a test key with no PATH yet
+	}
 	if err != nil {
 		return "", 0, err
 	}
@@ -177,7 +210,11 @@ func userPath() (string, uint32, error) {
 }
 
 func setUserPath(v string, typ uint32) error {
-	k, _, err := registry.CreateKey(registry.CURRENT_USER, envKey, registry.SET_VALUE)
+	key, err := hkcu(envKey)
+	if err != nil {
+		return err
+	}
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, key, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
@@ -189,6 +226,9 @@ func setUserPath(v string, typ uint32) error {
 	}
 	if err != nil {
 		return err
+	}
+	if key != envKey {
+		return nil // a test key: nothing to tell the running programs
 	}
 	const hwndBroadcast, wmSettingChange, smtoAbortIfHung = 0xffff, 0x001A, 0x0002
 	name, _ := windows.UTF16PtrFromString("Environment")

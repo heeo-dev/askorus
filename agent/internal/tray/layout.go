@@ -26,10 +26,14 @@ const (
 	KindText   = "text"
 	KindMark   = "mark"
 	KindButton = "button"
+	KindCheck  = "check" // a check box of a form
 )
 
-// ActionClose is the Close button's action.
+// ActionClose is the Close button's action, and a form's Cancel.
 const ActionClose = -1
+
+// ActionOK is a form's OK button.
+const ActionOK = -2
 
 // Control is one control of the setup window, in pixels.
 type Control struct {
@@ -195,4 +199,57 @@ func layoutHelper(v HelperView, m Measure, dpi, n int) Layout {
 
 func deviceName(i int, part string) string {
 	return "device:" + strconv.Itoa(i) + ":" + part
+}
+
+// FormWidth is a form's least client width, in pixels at 96 DPI.
+const FormWidth = 480
+
+// LayoutForm places the form v at dpi, measuring with m: its lines of
+// text, then its check boxes (the box is drawn left of the label), then OK
+// and Cancel at the bottom right. Check box i is the control named
+// "check:<i>"; Action is its index.
+func LayoutForm(v FormView, m Measure, dpi int) Layout {
+	if dpi <= 0 {
+		dpi = 96
+	}
+	px := func(n int) int { return n * dpi / 96 }
+	margin, gap, rowGap := px(16), px(8), px(14)
+	padX, padY := px(16), px(6)
+	box := px(20) // the check box and its gap to the label
+
+	btnW, btnH := 0, 0
+	for _, l := range []string{v.OK, v.Cancel} {
+		w, h := m(l, FontBody, 0)
+		btnW, btnH = max(btnW, w+2*padX, px(88)), max(btnH, h+2*padY)
+	}
+	charW, _ := m("0", FontBody, 0)
+	width := max(px(FormWidth), 2*margin+2*btnW+gap, 2*margin+40*charW)
+	content := width - 2*margin
+	l := Layout{W: width}
+	add := func(c Control) { l.Controls = append(l.Controls, c) }
+
+	y := margin
+	for i, t := range v.Texts {
+		f := FontBody
+		if i == 0 {
+			f = FontBold
+		}
+		_, h := m(t, f, content)
+		add(Control{Kind: KindText, Name: "text:" + strconv.Itoa(i), Text: t, Font: f, X: margin, Y: y, W: content, H: h})
+		y += h + gap
+	}
+	if len(v.Checks) > 0 {
+		y += rowGap - gap
+	}
+	for i, c := range v.Checks {
+		_, h := m(c.Label, FontBody, content-box)
+		h = max(h, px(18))
+		add(Control{Kind: KindCheck, Name: "check:" + strconv.Itoa(i), Text: c.Label, Font: FontBody, X: margin, Y: y, W: content, H: h, Action: i})
+		y += h + gap
+	}
+	y += rowGap - gap
+	add(Control{Kind: KindButton, Name: "ok", Text: v.OK, Font: FontBody, X: width - margin - 2*btnW - gap, Y: y, W: btnW, H: btnH, Action: ActionOK})
+	add(Control{Kind: KindButton, Name: "cancel", Text: v.Cancel, Font: FontBody, X: width - margin - btnW, Y: y, W: btnW, H: btnH, Action: ActionClose})
+	l.H = y + btnH + margin
+	return l
 }
