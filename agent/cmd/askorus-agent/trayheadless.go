@@ -13,6 +13,8 @@ package main
 //   shown.txt   a line each time it was told to open the setup window
 //   setup.json  the setup window as the last state makes it (tray.Helper)
 //   send        lines to send to the agent as they are; taken and removed
+//   noack       when there, balloons are not answered as shown (the agent
+//               then does not record them, #89 second review)
 //   ended       written when the agent's pipe ended
 
 import (
@@ -24,6 +26,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/heeo-dev/askorus/agent/internal/config"
@@ -71,6 +74,12 @@ func trayHeadless(folder string, in io.Reader, out io.Writer) int {
 		fmt.Fprintln(os.Stderr, "the test icon crashes on purpose")
 		return trayExitCrash
 	}
+	var outMu sync.Mutex
+	write := func(line string) {
+		outMu.Lock()
+		defer outMu.Unlock()
+		_, _ = io.WriteString(out, line+"\n")
+	}
 	stop := make(chan struct{})
 	go func() {
 		for {
@@ -89,7 +98,7 @@ func trayHeadless(folder string, in io.Reader, out io.Writer) int {
 			// take is part of the test.
 			for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
 				if line = strings.TrimSpace(line); line != "" {
-					_, _ = io.WriteString(out, line+"\n")
+					write(line)
 				}
 			}
 		}
@@ -132,6 +141,11 @@ func trayHeadless(folder string, in io.Reader, out io.Writer) int {
 			_ = config.WriteFileAtomic(filepath.Join(folder, "setup.json"), append(b, '\n'))
 		case tray.TypeNotify:
 			appendLine(filepath.Join(folder, "notes.txt"), m.Notice.Text)
+			if _, err := os.Stat(filepath.Join(folder, "noack")); err != nil && m.ID != "" {
+				if b, err := tray.EncodeRequest(tray.Request{Do: tray.DoShown, Arg: m.ID}); err == nil {
+					write(strings.TrimSpace(string(b)))
+				}
+			}
 		case tray.TypeOpenURL:
 			appendLine(filepath.Join(folder, "urls.txt"), m.URL)
 		case tray.TypeShowSetup:

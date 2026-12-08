@@ -57,7 +57,10 @@ type trayDeps struct {
 	again chan struct{}
 
 	toldMu sync.Mutex
-	told   tray.Seen // what the icon told (tray_notify.go), read on first use
+	told   tray.Seen // what the icon told (tray_notify.go), as last read or written
+	// sent are the balloons sent that wait for the icon's answer, by key.
+	sent  map[string]sentTold
+	sentN uint64
 }
 
 // readAIsSoon has watchAIs read the AIs' states now.
@@ -336,10 +339,19 @@ func (w trayWork) act(h *trayHost, r tray.Request) {
 		case err != nil:
 			h.note(tray.NoteCheckFailed, "")
 		case f.Newer:
-			h.note(tray.NoteNewer, f.Latest)
+			// Not told again by itself, once the icon showed it (#89
+			// second review): an answer that did not reach the screen
+			// leaves the version to the balloon of its own.
+			var answer func(bool)
 			if w.told != nil {
-				w.told(tray.NewerKey(f.Latest)) // not told again by itself
+				key := tray.NewerKey(f.Latest)
+				answer = func(shown bool) {
+					if shown {
+						w.told(key)
+					}
+				}
 			}
+			h.noteThen(tray.NoteNewer, f.Latest, answer)
 		default:
 			h.note(tray.NoteUpToDate, f.Current)
 		}

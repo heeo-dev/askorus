@@ -233,14 +233,15 @@ const (
 // newest only. One delete failing does not stop the others. Its errors are judge_failed with a fixed text (no id, no
 // title), agent_unavailable or internal.
 func (a *Adapter) CleanupJudge(ctx context.Context, folder string, refs []string) error {
-	if a.found.Err() != nil {
+	exe, exeErr := a.found.Get() // one lookup for the whole call (#89 second review)
+	if exeErr != nil {
 		return core.Fail(core.ErrCodeAgentUnavailable, "opencode was not found")
 	}
 	if !judgeFolderOK(folder) {
 		return core.Fail(core.ErrCodeInternal, "the judge folder is not an absolute existing folder")
 	}
 	lctx, cancel := context.WithTimeout(ctx, core.JudgeCleanupTimeout)
-	list, err := a.listSessions(lctx, folder, synthEnv(folder))
+	list, err := a.listSessions(lctx, exe, folder, synthEnv(folder))
 	cancel()
 	if err != nil {
 		return core.Fail(core.ErrCodeJudgeFailed, cleanupNoList)
@@ -277,7 +278,7 @@ func (a *Adapter) CleanupJudge(ctx context.Context, folder string, refs []string
 			continue
 		}
 		dctx, cancel := context.WithTimeout(ctx, core.JudgeCleanupTimeout)
-		res, err := proc.Run(dctx, proc.Cmd{Exe: a.found.Exe(), Dir: folder, Args: args, Env: synthEnv(folder)})
+		res, err := proc.Run(dctx, proc.Cmd{Exe: exe, Dir: folder, Args: args, Env: synthEnv(folder)})
 		cancel()
 		if err != nil || res.ExitCode != 0 {
 			failed = true

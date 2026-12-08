@@ -262,9 +262,10 @@ func (ic *Icon) remove() {
 }
 
 // balloon shows n once (decision O); Windows 10 and 11 show it as a toast.
-func (ic *Icon) balloon(n tray.Notice) {
+// It reports whether Windows took it.
+func (ic *Icon) balloon(n tray.Notice) bool {
 	if !ic.added {
-		return
+		return false
 	}
 	n = n.Fit()
 	d := ic.nid(nifInfo)
@@ -273,7 +274,7 @@ func (ic *Icon) balloon(n tray.Notice) {
 	copy(d.InfoTitle[:len(d.InfoTitle)-1], title)
 	copy(d.Info[:len(d.Info)-1], text)
 	d.InfoFlags = niifInfo
-	shell("Shell_NotifyIconW", nimModify, uintptr(unsafe.Pointer(d)))
+	return shell("Shell_NotifyIconW", nimModify, uintptr(unsafe.Pointer(d))) != 0
 }
 
 func (ic *Icon) proc(h, m, w, l uintptr) uintptr {
@@ -343,7 +344,11 @@ func (ic *Icon) take(m tray.ToIcon) {
 			ic.showHelper()
 		}
 	case tray.TypeNotify:
-		ic.balloon(*m.Notice)
+		// The agent records a balloon as told only on this answer (#89
+		// second review): one Windows did not take is told again.
+		if ic.balloon(*m.Notice) && m.ID != "" {
+			ic.out.send(tray.Request{Do: tray.DoShown, Arg: m.ID})
+		}
 	case tray.TypeOpenURL:
 		if tray.LoginURLOK(m.URL) {
 			shellOpen(ic.hwnd, m.URL)

@@ -9,7 +9,7 @@ import (
 )
 
 // systemPath is the user's PATH and the system's, from the registry, with
-// %variables% expanded.
+// %variables% expanded where Windows expands them.
 func systemPath() []string {
 	var out []string
 	for _, k := range []struct {
@@ -23,15 +23,25 @@ func systemPath() []string {
 		if err != nil {
 			continue
 		}
-		v, _, err := key.GetStringValue("Path")
+		v, typ, err := key.GetStringValue("Path")
 		key.Close()
 		if err != nil {
 			continue
 		}
-		if x, err := registry.ExpandString(v); err == nil {
-			v = x
-		}
-		out = append(out, filepath.SplitList(v)...)
+		out = append(out, filepath.SplitList(expandPath(v, typ))...)
 	}
 	return out
+}
+
+// expandPath is a registry PATH value as a program started now gets it:
+// %variables% are expanded only in a REG_EXPAND_SZ value, as Windows does;
+// a REG_SZ value is taken as written (#89 second review).
+func expandPath(v string, typ uint32) string {
+	if typ != registry.EXPAND_SZ {
+		return v
+	}
+	if x, err := registry.ExpandString(v); err == nil {
+		return x
+	}
+	return v
 }

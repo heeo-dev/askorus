@@ -85,13 +85,14 @@ func parseModels(out []byte) loginState {
 }
 
 func (a *Adapter) runLoginCheck(ctx context.Context) loginState {
-	if a.found.Err() != nil {
+	exe, exeErr := a.found.Get() // one lookup for the whole call (#89 second review)
+	if exeErr != nil {
 		return loginState{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
-	dir := filepath.Dir(a.found.Exe())
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.found.Exe(), Dir: dir, Args: modelsArgs, Env: map[string]string{"PWD": dir}})
+	dir := filepath.Dir(exe)
+	res, err := proc.Run(ctx, proc.Cmd{Exe: exe, Dir: dir, Args: modelsArgs, Env: map[string]string{"PWD": dir}})
 	if err != nil || res.ExitCode != 0 {
 		return loginState{}
 	}

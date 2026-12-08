@@ -32,6 +32,9 @@ type fakeChild struct {
 	noScreen bool
 	stopped  atomic.Bool
 	once     sync.Once
+	// noAck: the icon does not say a balloon was shown (by default it
+	// does, as the real one does once Windows took it).
+	noAck atomic.Bool
 }
 
 func newFakeChild(pid int) *fakeChild {
@@ -42,6 +45,14 @@ func (c *fakeChild) Send(line []byte) error {
 	select {
 	case c.sent <- append([]byte(nil), line...):
 	default:
+	}
+	if m, err := tray.DecodeToIcon(line); err == nil && m.Type == tray.TypeNotify && m.ID != "" && !c.noAck.Load() {
+		if b, err := tray.EncodeRequest(tray.Request{Do: tray.DoShown, Arg: m.ID}); err == nil {
+			select {
+			case c.lines <- bytes.TrimSpace(b):
+			default:
+			}
+		}
 	}
 	return nil
 }
@@ -394,12 +405,26 @@ func TestTrayHostOffStopsIcon(t *testing.T) {
 // actRig runs trayWork.act and collects what the icon is told.
 func actRig(t *testing.T, w trayWork) (func(tray.Request), func() []tray.ToIcon) {
 	t.Helper()
+	do, outs := actRigOut(t, w)
+	got := func() []tray.ToIcon {
+		var ms []tray.ToIcon
+		for _, o := range outs() {
+			ms = append(ms, o.m)
+		}
+		return ms
+	}
+	return do, got
+}
+
+// actRigOut is actRig with what is done once the icon showed a balloon.
+func actRigOut(t *testing.T, w trayWork) (func(tray.Request), func() []trayOut) {
+	t.Helper()
 	h := newTrayHost(t.TempDir(), quietLogger())
 	h.snapshot = func() tray.Snapshot { return tray.Snapshot{Lang: tray.LangEn} }
 	w.logger = quietLogger()
 	do := func(q tray.Request) { w.act(h, q) }
-	got := func() []tray.ToIcon {
-		var out []tray.ToIcon
+	got := func() []trayOut {
+		var out []trayOut
 		for {
 			select {
 			case m := <-h.out:
@@ -662,13 +687,25 @@ func TestTrayHeadless(t *testing.T) {
 	waitFile("shown.txt", "show-setup")
 	write(tray.ToIcon{Type: tray.TypeNotify, Notice: &tray.Notice{Title: "t", Text: "hello"}})
 	waitFile("notes.txt", "hello")
+	// A balloon with an ID is answered once shown, unless noack is there
+	// (#89 second review).
+	lr := tray.NewLineReader(outR, tray.MaxRequestLine)
+	write(tray.ToIcon{Type: tray.TypeNotify, Notice: &tray.Notice{Title: "t", Text: "answered"}, ID: "7"})
+	if line, err := lr.Next(); err != nil || string(line) != `{"do":"notice-shown","arg":"7"}` {
+		t.Fatalf("answer %q %v", line, err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "noack"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write(tray.ToIcon{Type: tray.TypeNotify, Notice: &tray.Notice{Title: "t", Text: "unanswered"}, ID: "8"})
+	waitFile("notes.txt", "unanswered")
 	write(tray.ToIcon{Type: tray.TypeOpenURL, URL: "https://login.tailscale.com/a/x"})
 	waitFile("urls.txt", "https://login.tailscale.com/a/x")
 	// What the test writes to send goes to the agent as it is.
 	if err := os.WriteFile(filepath.Join(folder, "send"), []byte(`{"do":"quit"}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	line, err := tray.NewLineReader(outR, tray.MaxRequestLine).Next()
+	line, err := lr.Next()
 	if err != nil || string(line) != `{"do":"quit"}` {
 		t.Fatalf("sent %q %v", line, err)
 	}

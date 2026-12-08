@@ -163,15 +163,18 @@ func TestRequestWriterNeverBlocks(t *testing.T) {
 	}
 }
 
-// TestRealIcon shows the real icon for a few seconds, with a balloon, and
-// ends it as the agent does: by closing the pipe.
+// TestRealIcon shows the real icon for a few seconds, with a balloon it
+// answers as shown once Windows took it (R-248), and ends it as the agent
+// does: by closing the pipe.
 func TestRealIcon(t *testing.T) {
 	if os.Getenv("ASKORUS_TEST_UI") != "1" {
 		t.Skip("shows an icon: ASKORUS_TEST_UI=1")
 	}
 	inR, inW := io.Pipe()
+	out := &slowWriter{start: make(chan struct{})}
+	close(out.start)
 	ended := make(chan error, 1)
-	go func() { ended <- Run(inR, io.Discard, t.Logf) }()
+	go func() { ended <- Run(inR, out, t.Logf) }()
 	send := func(m tray.ToIcon) {
 		b, err := tray.EncodeToIcon(m)
 		if err != nil {
@@ -185,8 +188,14 @@ func TestRealIcon(t *testing.T) {
 	send(tray.ToIcon{Type: tray.TypeState, State: &s})
 	time.Sleep(2 * time.Second)
 	n := tray.Note(tray.LangEn, tray.NoteNewer, "1.0.1")
-	send(tray.ToIcon{Type: tray.TypeNotify, Notice: &n})
+	send(tray.ToIcon{Type: tray.TypeNotify, Notice: &n, ID: "41"})
 	time.Sleep(3 * time.Second)
+	out.mu.Lock()
+	said := out.b.String()
+	out.mu.Unlock()
+	if !strings.Contains(said, `{"do":"notice-shown","arg":"41"}`) {
+		t.Errorf("the icon said %q", said)
+	}
 	inW.Close()
 	select {
 	case err := <-ended:

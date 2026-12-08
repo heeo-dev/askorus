@@ -220,11 +220,12 @@ func (a *Adapter) Refind() bool { return a.found.Again() }
 // Info reports the version; asking is the only capability for now.
 func (a *Adapter) Info(ctx context.Context) core.AdapterInfo {
 	info := core.AdapterInfo{Agent: Name, Capabilities: []core.Capability{}}
+	exe, exeErr := a.found.Get() // one lookup for the whole call (#89 second review)
 	switch {
-	case a.found.Err() != nil:
+	case exeErr != nil:
 		info.Notices = append(info.Notices, NoticeNotFound)
 	default:
-		if v, err := a.cachedVersion(ctx); err != nil {
+		if v, err := a.cachedVersion(ctx, exe); err != nil {
 			info.Notices = append(info.Notices, NoticeVersionFailed)
 		} else {
 			info.Version, info.Available = v, true
@@ -236,7 +237,7 @@ func (a *Adapter) Info(ctx context.Context) core.AdapterInfo {
 	return info
 }
 
-func (a *Adapter) cachedVersion(ctx context.Context) (string, error) {
+func (a *Adapter) cachedVersion(ctx context.Context, exe string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.verAt.IsZero() && time.Since(a.verAt) < versionTTL {
@@ -246,7 +247,7 @@ func (a *Adapter) cachedVersion(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	a.version, a.verErr = "", nil
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.found.Exe(), Dir: filepath.Dir(a.found.Exe()), Args: []string{"--version"}})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: exe, Dir: filepath.Dir(exe), Args: []string{"--version"}})
 	switch v := versionRe.Find(res.Stdout); {
 	case err != nil:
 		a.verErr = err

@@ -8,9 +8,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/heeo-dev/askorus/agent/internal/config"
 	"github.com/heeo-dev/askorus/agent/internal/tray"
@@ -39,30 +42,78 @@ func loadTold(dir string) tray.Seen {
 	return seen
 }
 
-// saveTold writes next. Another agent (the one an update replaces, a
-// moment before it ends) may have written keys since base was read: those
-// are kept, so no told thing is told twice for it.
-func saveTold(dir string, base, next tray.Seen) error {
-	merged := tray.Seen{}
-	for k, at := range loadTold(dir) {
-		if _, ours := base[k]; !ours {
-			merged[k] = at
+// trayToldLock is the lock around a change of the record: the agent an
+// update replaces and the new one may both write it for a moment (#89
+// second review). The operating system lets it go when its holder ends.
+const trayToldLock = "tray-told.lock"
+
+// trayToldLockWait is how long a change waits for the lock.
+var trayToldLockWait = 2 * time.Second
+
+// trayToldWait is how long a balloon sent waits for the icon's answer
+// that Windows took it; one with no answer by then is told again.
+var trayToldWait = time.Minute
+
+var errToldBusy = errors.New("the record of balloons is locked by another agent")
+
+// lockTold takes the record's lock, waiting up to trayToldLockWait.
+func lockTold(dir string) (func(), error) {
+	f, err := os.OpenFile(filepath.Join(dir, trayToldLock), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(trayToldLockWait)
+	for {
+		if tryLockFile(f) == nil {
+			return func() { unlockFile(f); f.Close() }, nil
 		}
+		if time.Now().After(deadline) {
+			f.Close()
+			return nil, errToldBusy
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	for k, at := range next {
-		merged[k] = at
-	}
-	b, err := json.MarshalIndent(merged.Capped(), "", "  ")
+}
+
+// changeTold changes the record on disk under its lock, read again just
+// before: what another agent wrote meanwhile is kept. d.told is then the
+// record as written.
+func (d *trayDeps) changeTold(change func(seen tray.Seen)) error {
+	unlock, err := lockTold(d.dir)
 	if err != nil {
 		return err
 	}
-	return config.WriteFileAtomic(filepath.Join(dir, trayToldFile), append(b, '\n'))
+	defer unlock()
+	seen := loadTold(d.dir)
+	before := maps.Clone(seen)
+	change(seen)
+	seen = seen.Capped()
+	if !seen.Same(before) {
+		b, err := json.MarshalIndent(seen, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := config.WriteFileAtomic(filepath.Join(d.dir, trayToldFile), append(b, '\n')); err != nil {
+			return err
+		}
+	}
+	d.told = seen
+	return nil
 }
 
-// due shows with show what the icon tells now in s, each thing once. A
-// balloon is put in the record only once show says it reached the icon:
-// one that did not is told the next time.
-func (d *trayDeps) due(s tray.Snapshot, show func(tray.Notice) bool) {
+// sentTold is a balloon sent that waits for the icon's answer.
+type sentTold struct {
+	t  tray.Told
+	at time.Time
+	n  uint64 // which sending: an answer to an older one does not count
+}
+
+// due shows with show what the icon tells now in s, each thing once. The
+// record is read again before it decides (another agent may have told
+// meanwhile), and a balloon goes in it only once the icon says Windows
+// took it (#89 second review): one that was not sent, not shown or not
+// answered within trayToldWait is told the next time.
+func (d *trayDeps) due(s tray.Snapshot, show func(n tray.Notice, answer func(shown bool)) bool) {
 	var w tray.Watch
 	if d.pairer != nil {
 		for _, q := range d.pairer.Pending() {
@@ -76,44 +127,89 @@ func (d *trayDeps) due(s tray.Snapshot, show func(tray.Notice) bool) {
 	}
 	d.toldMu.Lock()
 	defer d.toldMu.Unlock()
-	if d.told == nil {
-		d.told = loadTold(d.dir)
-	}
-	told, next := tray.Due(s, w, d.told)
-	for _, t := range told {
-		if !show(t.Notice) {
-			next.Unsend(t, d.told)
+	d.told = loadTold(d.dir)
+	for k, p := range d.sent {
+		_, recorded := d.told[k]
+		if age := s.Now.Sub(p.at); recorded || age < 0 || age > trayToldWait {
+			delete(d.sent, k)
 		}
+	}
+	// What waits for an answer counts as told while it waits.
+	view := maps.Clone(d.told)
+	for _, p := range d.sent {
+		view.Mark(p.t, p.at)
+	}
+	told, next := tray.Due(s, w, view)
+	for _, t := range told {
+		d.sentN++
+		p := sentTold{t: t, at: s.Now, n: d.sentN}
+		if !show(t.Notice, func(shown bool) { d.answered(p, shown) }) {
+			next.Unsend(t, d.told)
+			continue
+		}
+		if d.sent == nil {
+			d.sent = map[string]sentTold{}
+		}
+		d.sent[t.Key] = p
+	}
+	// Kept now is what Due changed besides the balloons: those wait.
+	for _, p := range d.sent {
+		next.Unsend(p.t, d.told)
 	}
 	d.keep(next)
 }
 
-// keep makes next the record, on disk too when it changed.
+// answered takes the icon's answer to p: shown, it goes in the record;
+// not, it is told the next time.
+func (d *trayDeps) answered(p sentTold, shown bool) {
+	d.toldMu.Lock()
+	defer d.toldMu.Unlock()
+	if q, ok := d.sent[p.t.Key]; !ok || q.n != p.n {
+		return // given up already, or sent again since
+	}
+	delete(d.sent, p.t.Key)
+	if !shown {
+		return
+	}
+	if err := d.changeTold(func(seen tray.Seen) { seen.Mark(p.t, p.at) }); err != nil && d.logger != nil {
+		d.logger.Warn("tray: the record of balloons was not written", "err", err.Error())
+	}
+}
+
+// keep makes next the record, on disk too when it changed. Keys another
+// agent wrote since d.told was read are kept, so nothing it told is told
+// twice for it.
 func (d *trayDeps) keep(next tray.Seen) {
 	if next.Same(d.told) {
 		return
 	}
-	if err := saveTold(d.dir, d.told, next); err != nil && d.logger != nil {
+	base := d.told
+	err := d.changeTold(func(seen tray.Seen) {
+		for k := range seen {
+			if _, ours := base[k]; ours {
+				delete(seen, k)
+			}
+		}
+		for k, at := range next {
+			seen[k] = at
+		}
+	})
+	if err != nil && d.logger != nil {
 		d.logger.Warn("tray: the record of balloons was not written", "err", err.Error())
 	}
-	d.told = next
 }
 
 // markTold puts key in the record: told already (the answer to Check for
-// updates says the new version itself).
+// updates said the new version itself, and the icon showed it).
 func (d *trayDeps) markTold(key string, s tray.Snapshot) {
 	d.toldMu.Lock()
 	defer d.toldMu.Unlock()
-	if d.told == nil {
-		d.told = loadTold(d.dir)
+	err := d.changeTold(func(seen tray.Seen) {
+		if _, ok := seen[key]; !ok {
+			seen[key] = s.Now
+		}
+	})
+	if err != nil && d.logger != nil {
+		d.logger.Warn("tray: the record of balloons was not written", "err", err.Error())
 	}
-	if _, ok := d.told[key]; ok {
-		return
-	}
-	next := tray.Seen{}
-	for k, v := range d.told {
-		next[k] = v
-	}
-	next[key] = s.Now
-	d.keep(next)
 }

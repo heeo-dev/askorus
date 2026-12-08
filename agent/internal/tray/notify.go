@@ -73,6 +73,15 @@ func (next Seen) Unsend(t Told, before Seen) {
 	}
 }
 
+// Mark puts t in seen as told at at: its key, and the key Due took away
+// with it gone (an AI's ended sign-in).
+func (seen Seen) Mark(t Told, at time.Time) {
+	seen[t.Key] = at
+	if t.restore != "" {
+		delete(seen, t.restore)
+	}
+}
+
 // SeenMax is the most keys the record keeps; the oldest go first (the AI
 // flags last). Each key is a few dozen bytes.
 const SeenMax = 500

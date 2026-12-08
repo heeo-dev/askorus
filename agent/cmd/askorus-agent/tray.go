@@ -97,11 +97,14 @@ type trayHost struct {
 	// its own goroutine) and tells the person through the host.
 	act func(h *trayHost, r tray.Request)
 	// due shows with show what the icon tells by itself now, each thing
-	// once (nil: nothing); show says whether it reached the icon.
-	due  func(s tray.Snapshot, show func(tray.Notice) bool)
+	// once (nil: nothing). show says whether the balloon was sent; answer
+	// is called later with true once the icon says Windows took it, or
+	// with false when no answer can come (the icon ended), #89 second
+	// review.
+	due  func(s tray.Snapshot, show func(n tray.Notice, answer func(shown bool)) bool)
 	now  func() time.Time
 	kick chan struct{}
-	out  chan tray.ToIcon
+	out  chan trayOut
 	done chan struct{}
 
 	// announce: the agent was started from Explorer or the Start menu
@@ -116,8 +119,20 @@ type trayHost struct {
 
 func newTrayHost(dir string, logger *slog.Logger) *trayHost {
 	return &trayHost{dir: dir, logger: logger, now: time.Now,
-		kick: make(chan struct{}, 1), out: make(chan tray.ToIcon, 8), done: make(chan struct{}), busy: map[string]bool{}}
+		kick: make(chan struct{}, 1), out: make(chan trayOut, 8), done: make(chan struct{}), busy: map[string]bool{}}
 }
+
+// trayOut is a line for the icon, and for a balloon what to do with the
+// icon's answer (nil: nothing): true once Windows took it, false when no
+// answer comes (dropped, or the icon ended).
+type trayOut struct {
+	m      tray.ToIcon
+	answer func(shown bool)
+}
+
+// trayAcksMax is the most balloons that wait for the icon's answer; an
+// icon that never answers does not make the list grow.
+const trayAcksMax = 64
 
 // refresh sends the snapshot soon (after a request changed something).
 func (h *trayHost) refresh() {
@@ -128,16 +143,25 @@ func (h *trayHost) refresh() {
 }
 
 // tell sends the icon a balloon or a link to open.
-func (h *trayHost) tell(m tray.ToIcon) {
+func (h *trayHost) tell(m tray.ToIcon) { h.tellThen(m, nil) }
+
+// tellThen sends m, a balloon, and gives answer the icon's answer.
+func (h *trayHost) tellThen(m tray.ToIcon, answer func(shown bool)) {
 	select {
-	case h.out <- m:
+	case h.out <- trayOut{m: m, answer: answer}:
 	default:
+		if answer != nil {
+			answer(false)
+		}
 	}
 }
 
 // note is a balloon in the icon's language.
-func (h *trayHost) note(kind, arg string) {
-	h.tell(tray.ToIcon{Type: tray.TypeNotify, Notice: noticePtr(tray.Note(h.snapshot().Lang, kind, arg))})
+func (h *trayHost) note(kind, arg string) { h.noteThen(kind, arg, nil) }
+
+// noteThen is note, with the icon's answer.
+func (h *trayHost) noteThen(kind, arg string, answer func(shown bool)) {
+	h.tellThen(tray.ToIcon{Type: tray.TypeNotify, Notice: noticePtr(tray.Note(h.snapshot().Lang, kind, arg))}, answer)
 }
 
 func noticePtr(n tray.Notice) *tray.Notice { return &n }
@@ -155,7 +179,19 @@ func (h *trayHost) run(ctx context.Context) {
 		last     []byte    // the last snapshot sent, without its time
 		lastSent time.Time
 		opened   bool // the first icon of this run has come up
+		// acks are the balloons sent to this icon that wait for its
+		// answer, by ID; an icon that ends takes them with it (told again
+		// the next time, #89 second review).
+		acks = map[string]func(bool){}
+		seq  uint64
 	)
+	// unanswered: no answer comes for the balloons waiting.
+	unanswered := func() {
+		for _, f := range acks {
+			go f(false)
+		}
+		clear(acks)
+	}
 	tick := time.NewTicker(trayTick)
 	defer tick.Stop()
 	stop := func() {
@@ -163,6 +199,33 @@ func (h *trayHost) run(ctx context.Context) {
 			child.Stop()
 			child, lines = nil, nil
 		}
+		unanswered()
+	}
+	// notify sends m; answer waits for the icon's answer.
+	notify := func(m tray.ToIcon, answer func(bool)) bool {
+		if child == nil {
+			if answer != nil {
+				go answer(false)
+			}
+			return false
+		}
+		if answer != nil {
+			if len(acks) >= trayAcksMax {
+				unanswered()
+			}
+			seq++
+			m.ID = strconv.FormatUint(seq, 10)
+			acks[m.ID] = answer
+		}
+		b, err := tray.EncodeToIcon(m)
+		if err == nil && child.Send(b) == nil {
+			return true
+		}
+		if answer != nil {
+			delete(acks, m.ID)
+			go answer(false)
+		}
+		return false
 	}
 	defer stop()
 	send := func(force bool) {
@@ -176,9 +239,8 @@ func (h *trayHost) run(ctx context.Context) {
 			if h.due == nil || child == nil {
 				return
 			}
-			h.due(s, func(n tray.Notice) bool {
-				b, err := tray.EncodeToIcon(tray.ToIcon{Type: tray.TypeNotify, Notice: noticePtr(n)})
-				return err == nil && child.Send(b) == nil
+			h.due(s, func(n tray.Notice, answer func(bool)) bool {
+				return notify(tray.ToIcon{Type: tray.TypeNotify, Notice: noticePtr(n)}, answer)
 			})
 		}()
 		key := s
@@ -250,6 +312,14 @@ func (h *trayHost) run(ctx context.Context) {
 				h.logger.Warn("tray: request refused", "err", err.Error())
 				continue
 			}
+			if r.Do == tray.DoShown {
+				// Not a choice of the person: the answer to a balloon.
+				if f := acks[r.Arg]; f != nil {
+					delete(acks, r.Arg)
+					go f(true)
+				}
+				continue
+			}
 			if why := h.take(r); why != "" {
 				h.logger.Info("tray: request dropped", "do", r.Do, "why", why)
 				continue
@@ -265,10 +335,12 @@ func (h *trayHost) run(ctx context.Context) {
 			if child.NoScreen() {
 				h.logger.Info("tray: no screen in this session; no icon")
 				child, lines, gaveUp = nil, nil, true
+				unanswered()
 				continue
 			}
 			h.logger.Warn("tray: the icon ended", "pid", child.PID())
 			child, lines = nil, nil
+			unanswered()
 			deaths = append(deaths, now)
 			for len(deaths) > 0 && now.Sub(deaths[0]) > trayDeathWindow {
 				deaths = deaths[1:]
@@ -280,12 +352,8 @@ func (h *trayHost) run(ctx context.Context) {
 			} else {
 				next = now.Add(trayRetry)
 			}
-		case m := <-h.out:
-			if child != nil {
-				if b, err := tray.EncodeToIcon(m); err == nil {
-					_ = child.Send(b)
-				}
-			}
+		case o := <-h.out:
+			notify(o.m, o.answer)
 		case <-h.kick:
 			send(true)
 		case <-tick.C:

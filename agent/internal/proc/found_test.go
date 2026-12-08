@@ -62,3 +62,31 @@ func TestRefreshPath(t *testing.T) {
 		t.Error("added again")
 	}
 }
+
+// PATH as it was is kept word for word, a trailing separator too; a folder
+// with the list separator is never split into pieces (R-246).
+func TestRefreshPathKeepsRaw(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	sep := string(os.PathListSeparator)
+	old := a + sep
+	t.Setenv("PATH", old)
+	saved := SystemPath
+	t.Cleanup(func() { SystemPath = saved })
+	odd := filepath.Join(b, "odd"+sep+"dir")
+	SystemPath = func() []string { return []string{b, odd} }
+	if !RefreshPath() {
+		t.Fatal("nothing added")
+	}
+	got := os.Getenv("PATH")
+	if !strings.HasPrefix(got, old) {
+		t.Fatalf("PATH %q lost %q", got, old)
+	}
+	for _, e := range filepath.SplitList(got) {
+		if e != "" && !filepath.IsAbs(e) {
+			t.Errorf("relative piece %q in %q", e, got)
+		}
+	}
+	if runtime.GOOS != "windows" && strings.Contains(got, "odd") {
+		t.Errorf("folder with %q added: %q", sep, got)
+	}
+}

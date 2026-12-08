@@ -220,13 +220,14 @@ func (a *Adapter) LoginCommand() (string, []string, error) {
 // Info reports the version; asking is the only capability for now.
 func (a *Adapter) Info(ctx context.Context) core.AdapterInfo {
 	info := core.AdapterInfo{Agent: Name, Capabilities: []core.Capability{}}
+	exe, exeErr := a.found.Get() // one lookup for the whole call (#89 second review)
 	switch {
-	case errors.Is(a.found.Err(), proc.ErrScript):
+	case errors.Is(exeErr, proc.ErrScript):
 		info.Notices = append(info.Notices, NoticeScriptOnly)
-	case a.found.Err() != nil:
+	case exeErr != nil:
 		info.Notices = append(info.Notices, NoticeNotFound)
 	default:
-		if v, err := a.cachedVersion(ctx); err != nil {
+		if v, err := a.cachedVersion(ctx, exe); err != nil {
 			info.Notices = append(info.Notices, NoticeVersionFailed)
 		} else {
 			info.Version, info.Available = v, true
@@ -243,7 +244,7 @@ func (a *Adapter) Info(ctx context.Context) core.AdapterInfo {
 
 var versionRe = regexp.MustCompile(`\d+\.\d+\.\d+`)
 
-func (a *Adapter) cachedVersion(ctx context.Context) (string, error) {
+func (a *Adapter) cachedVersion(ctx context.Context, exe string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.verAt.IsZero() && time.Since(a.verAt) < versionTTL {
@@ -254,7 +255,7 @@ func (a *Adapter) cachedVersion(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	a.version, a.verErr = "", nil
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.found.Exe(), Dir: filepath.Dir(a.found.Exe()), Args: []string{"--version"}})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: exe, Dir: filepath.Dir(exe), Args: []string{"--version"}})
 	switch v := versionRe.Find(res.Stdout); {
 	case err != nil:
 		a.verErr = err
@@ -433,7 +434,8 @@ func (a *Adapter) ImageModels() core.ImageInfo { return core.ImageInfo{All: true
 
 // Ask answers one question with codex exec (core.Asker).
 func (a *Adapter) Ask(ctx context.Context, req core.AskRequest) (core.AskResult, error) {
-	if a.found.Err() != nil {
+	exe, exeErr := a.found.Get() // one lookup for the whole ask (#89 second review)
+	if exeErr != nil {
 		return core.AskResult{}, core.Fail(core.ErrCodeAgentUnavailable, "codex was not found")
 	}
 	tier, ok := a.AskTiers()[req.Tier]
@@ -452,17 +454,17 @@ func (a *Adapter) Ask(ctx context.Context, req core.AskRequest) (core.AskResult,
 	if err := askCheck(model, effort); err != nil {
 		return core.AskResult{}, err // the agent's own check: no model is left out for it
 	}
-	out, err := a.ask(ctx, req, model, effort)
+	out, err := a.ask(ctx, exe, req, model, effort)
 	if refused(err) && a.follow.Refuse(model) {
 		// A newer model codex did not take: once more with the shipped one,
 		// and the newer one is left out until the next list (#64).
-		out, err = a.ask(ctx, req, a.follow.Base(model), effort)
+		out, err = a.ask(ctx, exe, req, a.follow.Base(model), effort)
 	}
 	return out, err
 }
 
 // ask runs one ask with model and effort.
-func (a *Adapter) ask(ctx context.Context, req core.AskRequest, model, effort string) (core.AskResult, error) {
+func (a *Adapter) ask(ctx context.Context, exe string, req core.AskRequest, model, effort string) (core.AskResult, error) {
 	switch {
 	case !config.ValidModel(model):
 		return core.AskResult{}, core.Fail(core.ErrCodeBadModel, model)
@@ -486,7 +488,7 @@ func (a *Adapter) ask(ctx context.Context, req core.AskRequest, model, effort st
 	if err := checkArgs(args); err != nil {
 		return core.AskResult{}, err
 	}
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.found.Exe(), Dir: req.Folder, Args: args, Stdin: req.Prompt})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: exe, Dir: req.Folder, Args: args, Stdin: req.Prompt})
 	switch {
 	case errors.Is(err, proc.ErrTimeout):
 		return core.AskResult{}, core.Fail(core.ErrCodeAskTimeout, "")
