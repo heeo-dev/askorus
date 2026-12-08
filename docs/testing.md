@@ -282,7 +282,7 @@ powershell -NoProfile -File scripts\e2e.ps1 -Emulator  # 에뮬레이터에서
 
 PR-3~PR-7에서 자동 시험으로 못 본 것을 모았다(사람이 봐야 하는 화면, 진짜 시작 메뉴·'설정 › 앱'·Run 값·PATH, SmartScreen, 진짜 AI 로그인 창, 풍선). 주인이 손으로 하고, 결과는 번호마다 ✓/✗로 #59에 적는다(다르면 한 줄과 화면 사진).
 
-- **준비**: 새로 만든 Windows 11 일반 사용자 계정(Askorus와 AI 프로그램이 없는 계정). `scripts/release.ps1`로 만든 0.7.0을 GitHub에 pre-release로 올리고(`releases/latest`는 아직 아님) 그 계정의 브라우저로 받는다(인터넷 표시가 있어야 SmartScreen이 나온다). 폰은 0.7.0 APK.
+- **준비**: 새로 만든 Windows 11 계정. UAC가 켜진 관리자 그룹 계정(보통의 개인 PC 계정)으로, Askorus와 AI 프로그램이 없는 계정. `scripts/release.ps1`로 만든 0.7.0을 GitHub에 pre-release로 올리고(`releases/latest`는 아직 아님) 그 계정의 브라우저로 받는다(인터넷 표시가 있어야 SmartScreen이 나온다). 폰은 0.7.0 APK.
 - 화면 배율은 처음에 100%로 두고, 6번에서 바꾼다. 9번의 AI 로그인은 그 계정의 AI 계정으로 사람이 한다.
 
 | # | 할 것 | 기대 |
@@ -297,7 +297,7 @@ PR-3~PR-7에서 자동 시험으로 못 본 것을 모았다(사람이 봐야 �
 | 8 | 시작 메뉴 | 'Askorus' 바로 가기. 에이전트가 돌 때 누르면 도우미가 앞에 옴 |
 | 9 | 각 AI의 [로그인] | `claude auth login`·`codex login`·`opencode auth login`이 새 콘솔 창에 뜸(cmd·PowerShell이 아님). 같은 단추를 또 눌러도 창은 하나. 로그인하고 창이 닫히면 그 줄이 '준비됨' ✓, Antigravity 줄에는 단추 없이 안내 글 |
 | 10 | 폰: 앱에서 같은 계정으로 Tailscale 로그인 → 목록의 PC 누름 | PC에 짝 맺기 요청 풍선과 숫자를 묻는 창이 앞에 뜸, 허용하면 폰 단계 ✓ |
-| 11 | 폰 문구: PC에서 `codex logout` | 폰의 연결 진단과 AI 관리에 'PC의 Askorus 아이콘에서 설정 도우미를 열어 Codex에 로그인하세요', 묻기의 Codex 실패 글도 아이콘 안내. 아이콘 메뉴 [끝내기] 뒤 터미널에서 `askorus-agent tray off`, `askorus-agent start` → 폰에는 'PC 터미널에서 codex login을 실행하세요'. `tray on`과 다시 켜기로 되돌림 |
+| 11 | 폰 문구: PC에서 `codex logout` | 아이콘 안내('PC의 Askorus 아이콘에서 설정 도우미를 열어 Codex에 로그인하세요' 등)가 연결 진단, 묻기의 AI 고르기 줄, 묻기의 Codex 실패 글에 뜨고, AI 관리 아래의 'AI를 더하려면' 글도 아이콘 안내. AI 관리의 Codex 줄은 '로그인 안 됨' 그대로. 아이콘 메뉴 [끝내기] 뒤 터미널에서 `askorus-agent tray off`, `askorus-agent start` → 폰에는 'PC 터미널에서 codex login을 실행하세요'. `tray on`과 다시 켜기로 되돌림 |
 | 12 | 아이콘 메뉴 | 상태 줄, 설정 도우미 열기, 짝 맺은 기기 › 연결 끊기(먼저 물음), Tailscale 로그인/로그아웃, 업데이트 확인, 로그인할 때 켜기 ✓, 기록 폴더 열기, 정보, 끝내기. 모두 한 번씩 누름 |
 | 13 | 아이콘 모양 | 밝은 작업표시줄과 어두운 작업표시줄에서 기본과 노란 점(메뉴로 Tailscale에서 로그아웃해 봄, 끝나면 다시 로그인), 툴팁 한 줄. 125%·150%에서 흐리지 않음 |
 | 14 | 탐색기 다시 시작(작업 관리자 › Windows 탐색기 › 다시 시작) | 아이콘이 다시 나타남 |
@@ -306,7 +306,7 @@ PR-3~PR-7에서 자동 시험으로 못 본 것을 모았다(사람이 봐야 �
 | 17 | 알림 끄기(설정 › 시스템 › 알림에서 Askorus 끔) → Claude Code를 로그아웃 | 풍선은 안 보이지만 도우미의 Claude Code 줄이 '로그인이 필요합니다'. 알림을 켜 두었을 때는 같은 일에 풍선이 한 번만 |
 | 18 | 기본 터미널을 Windows Terminal로 두고 1·8·16번을 다시 | 결과가 같고 빈 터미널 창이 남지 않음(결정 U의 판단 자료) |
 | 19 | 내레이터를 켜고 도우미 창 | 단계 글과 단추를 읽음, Tab으로 단추를 옮겨 다님 |
-| 20 | 관리자 PowerShell에서 `askorus-agent uninstall` | 관리자 권한으로는 제거하지 않는다는 말, 아무것도 바뀌지 않음 |
+| 20 | 관리자 PowerShell에서 `& "$env:LOCALAPPDATA\Programs\Askorus\askorus-agent.exe" uninstall`(관리자 창에는 PATH가 다를 수 있어 전체 경로) | 관리자 권한으로는 제거하지 않는다는 말, 아무것도 바뀌지 않음 |
 | 21 | '설정 › 앱 › Askorus PC agent'의 모양과 [제거] | 이름·아이콘·버전·게시자. 확인 창(설정까지 지우기는 기본 끔) → 에이전트와 아이콘이 꺼지고 시작 메뉴 바로 가기·Run 값·PATH가 없어지고 설치 폴더가 지워짐. `%TEMP%\askorus-agent-removed-*.exe`가 남을 수 있음 |
 | 22 | 받은 파일로 다시 설치 | 21번의 설정과 짝 맺은 폰이 이어짐, `%TEMP%`의 `askorus-agent-removed-*.exe`가 사라짐 |
 | 23 | 릴리스 직후(0.7.0이 `releases/latest`가 된 뒤): 0.6.x를 한 줄로 설치해 둔 다른 계정에서 폰 버튼으로 업데이트 | 업데이트 뒤 시작 메뉴 바로 가기와 '설정 › 앱' 항목이 한 번 생김(결정 G), 아이콘과 '업데이트함' 풍선. 되돌림 풍선은 test-all의 `test-tray.ps1`이 봄 |
@@ -577,6 +577,7 @@ powershell -NoProfile -File scripts\phone.ps1 release         # 끝나면(e2e.ps
 | R-257 | 12-08 | 보안 점검. Codex 설치 명령이 실행 정책을 우회해 인터넷 스크립트를 실행한다는 말과 출처가 복사 뒤 풍선에만 있어, 알림을 끈 PC에서는 보이지 않았다 → Codex가 없을 때 도우미의 Codex 줄에 복사 전부터 한·영으로 보임 | `tray` `TestCodexLineSaysWhatItsCommandDoes` |
 | R-258 | 12-08 | 보안 점검. Claude만 `exec.LookPath`와 자기 금지 목록으로 찾아, Windows에서 PATH 앞의 `claude.cmd`를 고를 수 있었고 정한 경로가 없어도 받아들였으며, `--version`·`auth status` 같은 실행은 파일을 다시 보지 않았다 → 다른 AI처럼 `proc.LookExe`(claude.exe만)와 `proc.CheckExe`, `RunFor`와 긴 실행의 시작마다 `CheckExe` | `claude` `TestRunnerFoundAndCheckedAsTheOthers`, `TestNewRunnerRefusesScripts`, `TestLoginCommand`; `cmd` `TestOffScreenSignIn`; LT |
 | R-259 | 12-08 | 보안 점검. '설정 › 앱' 제거가 돌던 실행 파일을 `%TEMP%\askorus-agent-removed-*.exe`로 옮긴 뒤 아무도 지우지 않았다. `update.json`은 전원이 끊기면 빈 파일이 될 수 있었다 → 다음 `serve`나 설치 때 지움(아직 도는 것은 다음 번에), `update.json`은 `WriteFileDurable` | `cmd` `TestCleanRemoved` |
+| R-260 | 12-09 | #90 리뷰. 폴더 서버(`remote-control`)가 claude를 켜지 못하면(R-258의 `CheckExe` 실패, 시작 실패) 오류 원문이 `ServeStatus.Error`로 폰에 갔다(claude의 경로, 사용자 폴더 이름이 들어 있음) → 폰에는 고정 글('claude could not be started; agent.log on the PC says why'), 원문은 보내지 않는 `LogError`로 agent.log에만 | `claude` `TestServerStartErrorKeepsThePathOffThePhone`, `TestServeLogReasonLeavesTheScreenOut` |
 | R-157 | 11-21 | 출시 전 검토(0.5.3, 찾음: 2호, 확인: 1호, 높음). 그림 줄이 답 전체를 Markdown으로 읽어(`drawingsIn`), Markdown이 답을 그릴 때 거는 한도(50,000자, 강조 기호 1,000개)를 지나쳤다. `*a `를 8,000번 쓴 24,000자 답 하나로 화면이 7초 넘게 멈췄다(그림은 0개) → Markdown이 그리는 앞부분만 읽고(`split`), 읽다가 실패하면 그림이 없는 것으로 본다 | `test/pictures-test.tsx` 'the row reads an answer under the limits Markdown draws it under (R-157)' |
 | R-156 | 11-21 | 출시 전 검토(0.5.3, 찾음: 2호, 확인: 1호, 높음). SVG를 그림으로만 다시 쓰면(`cleanSvg`) 값 속의 따옴표 하나가 여섯 글자가 되어, 한도(200,000자) 아래로 들어온 SVG가 한도를 넘어 나올 수 있었다. 그림 줄의 작은 그림 페이지가 그것을 다시 거르다 거절해 예외가 났고, 그림 줄은 답의 오류 경계 밖이라 묻기 화면이 넘어질 수 있었다 → 다시 쓴 결과에도 같은 한도를 걸어 그런 SVG는 어디서도 그림이 아니고(코드로 보임), 작은 그림은 페이지를 못 만들면 그 칸만 비운다 | `test/pictures-test.tsx` 'a drawing that grows past the limit when it is written again is no drawing (R-156)' |
 | R-155 | 11-21 | 사용자(0.5.0, #14). 질문에 SVG라고 적지 않으면 그림 미리보기가 나오지 않았다. 모든 질문 앞에 붙는 안내(`core.AskPreamble`)가 '코딩 과제가 아니다'라고만 하고 앱이 SVG를 그림으로 보여 준다는 말이 없어, '그려줘'에 AI들이 글자 그림·이모지·'그릴 수 없다'로 답했다(11-21 측정, 빠른 단계: 답 15개 중 SVG 2개) → 질문 자체의 묻기에는 안내 뒤에 그림 한 줄(`core.GuideDraw`: 그림을 원하면 SVG 코드 블록 하나로, 글자 그림·이모지 금지, 원하지 않으면 그리지 않음)을 붙인다(측정: 15개 중 15개, 그림을 달라고 하지 않은 질문의 답 9개에는 0개). 토론 발언, 종합 답변, 사회자에게 묻기에는 붙이지 않는다 | `core` `TestAskPromptGuided`, `api` `TestRunAsksEveryNamedAI`·`TestRunContextNone`·`TestRunGivesThePhotosToEveryAIThatSees`(묻기 지시문 전체), `judge` `TestAskWithConversation` |

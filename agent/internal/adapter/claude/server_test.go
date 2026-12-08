@@ -1,7 +1,9 @@
 package claude
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/heeo-dev/askorus/agent/internal/core"
+	"github.com/heeo-dev/askorus/agent/internal/proc"
 )
 
 // newTestServers runs the fake claude through the real pseudo console.
@@ -362,5 +365,47 @@ func TestServerKilledWhenCtrlCIgnored(t *testing.T) {
 	ss.StopServer(dir)
 	if !p.killed {
 		t.Error("a server ignoring Ctrl+C was not killed")
+	}
+}
+
+// R-260 (#90 review): a claude that cannot be started (its file checked
+// at the start is gone, or a script) gives the phone fixed words; the
+// error, with claude's path in the user's folder, goes to agent.log only.
+func TestServerStartErrorKeepsThePathOffThePhone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "someone", "claude.cmd")
+	ss := &servers{
+		exe:     func() (string, error) { return path, fmt.Errorf("%s: %w", path, proc.ErrScript) },
+		start:   func(string, string, []string) (serverProcess, error) { return nil, errors.New("never") },
+		pointer: func(string) (int, string, bool) { return 0, "", false },
+		backoff: []time.Duration{time.Hour},
+	}
+	dir := t.TempDir()
+	if err := ss.StartServer(dir, core.ServeOptions{Spawn: "same-dir", Capacity: 1}); err != nil {
+		t.Fatal(err)
+	}
+	defer ss.StopAllServers()
+	st := waitState(t, ss, dir, core.ServeFailed)
+	b, _ := json.Marshal(st)
+	if strings.Contains(string(b), "someone") || !strings.Contains(st.Error, serverNotStarted) {
+		t.Errorf("the phone gets %s", b)
+	}
+	if got := ServeLogReason(st); !strings.Contains(got, path) {
+		t.Errorf("the log says %q", got)
+	}
+	// A start that fails after the check: the same.
+	ss2 := &servers{
+		exe: func() (string, error) { return path, nil },
+		start: func(string, string, []string) (serverProcess, error) {
+			return nil, errors.New("exec: " + path + ": not found")
+		},
+		pointer: func(string) (int, string, bool) { return 0, "", false },
+		backoff: []time.Duration{time.Hour},
+	}
+	dir2 := t.TempDir()
+	ss2.StartServer(dir2, core.ServeOptions{Spawn: "same-dir", Capacity: 1})
+	defer ss2.StopAllServers()
+	st = waitState(t, ss2, dir2, core.ServeFailed)
+	if b, _ := json.Marshal(st); strings.Contains(string(b), "someone") || !strings.Contains(ServeLogReason(st), path) {
+		t.Errorf("phone %s, log %q", b, ServeLogReason(st))
 	}
 }
