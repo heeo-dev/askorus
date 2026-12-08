@@ -156,8 +156,8 @@ func runSetup(ctx context.Context, cfg config.Config, env setupEnv, in io.Reader
 		}
 	}
 	if found == 0 {
-		return stop(m("no AI program was found: install at least one of Claude Code, Codex or OpenCode and sign in to it (two or more give combined answers and debates)",
-			"AI 프로그램을 찾지 못했습니다. Claude Code, Codex, OpenCode 중 하나 이상을 설치하고 로그인하세요 (둘 이상이면 종합 답변과 토론이 나옵니다)"))
+		return stop(m("no AI program was found: install at least one of Claude Code, Codex, OpenCode or Antigravity and sign in to it (two or more give combined answers and debates)",
+			"AI 프로그램을 찾지 못했습니다. Claude Code, Codex, OpenCode, Antigravity 중 하나 이상을 설치하고 로그인하세요 (둘 이상이면 종합 답변과 토론이 나옵니다)"))
 	}
 	if info.Available {
 		for _, n := range info.Notices {

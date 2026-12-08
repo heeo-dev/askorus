@@ -59,6 +59,10 @@ const (
 	className = "AskorusTrayWindow"
 )
 
+// CopyText puts text on the clipboard: the install command an AI's line
+// copies (decision N). Set by the program before Run.
+var CopyText func(text string) error
+
 // Icon is the running icon: its hidden window, its pictures and what it
 // shows. Everything but the inbox belongs to the window's thread.
 type Icon struct {
@@ -429,6 +433,24 @@ func (ic *Icon) chooseFrom(owner uintptr, it tray.Item) {
 		return
 	case tray.LocalOpenSetup:
 		ic.showHelper()
+		return
+	case tray.LocalInstallPage:
+		// The page is the one fixed for the AI, not one that came in.
+		if page := tray.InstallPage(it.Arg); strings.HasPrefix(page, "https://") {
+			shellOpen(ic.hwnd, page)
+		}
+		return
+	case tray.LocalCopyInstall:
+		cmd := tray.InstallCommand(it.Arg)
+		if cmd == "" || CopyText == nil {
+			return
+		}
+		kind := tray.NoteInstallCopied
+		if err := CopyText(cmd); err != nil {
+			ic.logf("tray: the install command was not copied: %v", err)
+			kind = tray.NoteFailed
+		}
+		ic.balloon(tray.Note(ic.snap.Lang, kind, ""))
 		return
 	}
 	if it.Request == nil {

@@ -49,8 +49,22 @@ type trayDeps struct {
 	work     api.Work
 	quit     func()
 
-	mu  sync.Mutex
-	ais []tray.AI
+	mu     sync.Mutex
+	ais    []tray.AI
+	logins map[string]bool // AIs whose sign-in window is open (ailogin.go)
+	// again asks watchAIs to read the AIs now.
+	again chan struct{}
+
+	toldMu sync.Mutex
+	told   tray.Seen // what the icon told (tray_notify.go), read on first use
+}
+
+// readAIsSoon has watchAIs read the AIs' states now.
+func (d *trayDeps) readAIsSoon() {
+	select {
+	case d.again <- struct{}{}:
+	default:
+	}
 }
 
 // startTray runs the icon until ctx ends; wait on the host before the
@@ -67,6 +81,8 @@ func startTray(ctx context.Context, d *trayDeps) *trayHost {
 	h.spawn = func() (trayChild, error) { return startTrayProcess(d.logger, headless) }
 	h.snapshot = d.snapshot
 	h.act = d.actions().act
+	h.due = d.due
+	d.again = make(chan struct{}, 1)
 	go d.watchAIs(ctx)
 	// Another program (askorus-agent tray show; the exe opened again, PR-5)
 	// asks for the setup window through a named event of this session.
@@ -100,6 +116,7 @@ func (d *trayDeps) watchAIs(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-time.After(trayAIEvery):
+		case <-d.again:
 		}
 	}
 }
@@ -116,6 +133,9 @@ func trayAI(info core.AdapterInfo) tray.AI {
 		return tray.AI{}
 	}
 	ai := tray.AI{ID: info.Agent, Name: displayName(info.Agent), State: tray.AIReady}
+	if t, err := time.Parse(time.RFC3339, info.LoginExpiresAt); err == nil {
+		ai.LoginEnds = t
+	}
 	if !info.Available {
 		ai.State = tray.AIMissing
 		return ai
@@ -188,7 +208,11 @@ type trayWork struct {
 	updateWhy func() string
 	check     func(ctx context.Context) (update.Found, error)
 	start     func(version string) error
-	quit      func()
+	// aiLogin starts an AI's own sign-in in a window of its own.
+	aiLogin func(id string) error
+	// told marks a balloon told already (tray.NewerKey).
+	told func(key string)
+	quit func()
 }
 
 // errNoSuchDevice is a revoke of an id the agent has no device for.
@@ -214,9 +238,11 @@ func (d *trayDeps) actions() trayWork {
 			}
 			return updateWhy(cfg)
 		},
-		check: func(ctx context.Context) (update.Found, error) { return d.updater.checker.Check(ctx, true) },
-		start: func(v string) error { return d.updater.StartFromPC(v, d.work) },
-		quit:  d.quit,
+		check:   func(ctx context.Context) (update.Found, error) { return d.updater.checker.Check(ctx, true) },
+		start:   func(v string) error { return d.updater.StartFromPC(v, d.work) },
+		aiLogin: d.aiLogin,
+		told:    func(key string) { d.markTold(key, tray.Snapshot{Now: time.Now()}) },
+		quit:    d.quit,
 	}
 }
 
@@ -290,6 +316,9 @@ func (w trayWork) act(h *trayHost, r tray.Request) {
 			h.note(tray.NoteCheckFailed, "")
 		case f.Newer:
 			h.note(tray.NoteNewer, f.Latest)
+			if w.told != nil {
+				w.told(tray.NewerKey(f.Latest)) // not told again by itself
+			}
 		default:
 			h.note(tray.NoteUpToDate, f.Current)
 		}
@@ -306,10 +335,16 @@ func (w trayWork) act(h *trayHost, r tray.Request) {
 		default:
 			h.note(tray.NoteUpdateRefused, "")
 		}
+	case tray.DoAILogin:
+		switch err = w.aiLogin(r.Arg); {
+		case err == nil, errors.Is(err, errAILoginOpen), errors.Is(err, errAISignedIn):
+			// Open already, or signed in meanwhile: the window shows it.
+		default:
+			h.note(tray.NoteAILoginFailed, "")
+		}
 	case tray.DoQuit:
 		w.quit()
 	default:
-		// ai-login comes with the setup window's AI step (PR-6).
 		err = errTrayRefused
 	}
 	trayLog(w.logger, r, err)

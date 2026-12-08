@@ -172,6 +172,15 @@ func findExe(override string) (string, error) {
 // Agent returns "opencode".
 func (a *Adapter) Agent() string { return Name }
 
+// LoginCommand is opencode's own sign-in, for the setup window's AI step
+// (#59): the real opencode.exe and `auth login`, nothing else.
+func (a *Adapter) LoginCommand() (string, []string, error) {
+	if a.exeErr != nil {
+		return "", nil, a.exeErr
+	}
+	return a.exe, []string{"auth", "login"}, nil
+}
+
 // Info reports the version and whether the providers of the tier models
 // are signed in (login.go); asking is the only capability for now.
 func (a *Adapter) Info(ctx context.Context) core.AdapterInfo {

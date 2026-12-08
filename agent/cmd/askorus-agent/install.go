@@ -295,8 +295,8 @@ func checkCmd(dir string, out io.Writer) error {
 		c.line("warn", m("Claude Code not found: asks go to the other AIs, but My PCs (Claude Code sessions) needs it",
 			"Claude Code를 찾지 못했습니다. 묻기는 다른 AI로 하지만, '내 PC'(Claude Code 세션)에는 Claude Code가 있어야 합니다"))
 	default:
-		c.line("bad", m("no AI program found: install and sign in to at least one of Claude Code, Codex or OpenCode",
-			"AI 프로그램을 찾지 못했습니다. Claude Code, Codex, OpenCode 중 하나 이상을 설치하고 로그인하세요"))
+		c.line("bad", m("no AI program found: install and sign in to at least one of Claude Code, Codex, OpenCode or Antigravity",
+			"AI 프로그램을 찾지 못했습니다. Claude Code, Codex, OpenCode, Antigravity 중 하나 이상을 설치하고 로그인하세요"))
 	}
 	for _, n := range info.Notices {
 		switch n {

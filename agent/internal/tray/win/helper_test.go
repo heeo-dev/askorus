@@ -143,6 +143,10 @@ func TestRealHelper(t *testing.T) {
 		t.Fatal(what)
 	}
 	s := manyDevices(tray.LangKo)
+	// One AI of each state: Claude Code to sign in to, Codex and OpenCode
+	// not found (page and copy, page only), Antigravity ready.
+	s.AIs = []tray.AI{{ID: "claude", State: tray.AISignedOut}, {ID: "agy", State: tray.AIReady}}
+	aiButtons := 1 + 2 + 1
 	send(tray.ToIcon{Type: tray.TypeState, State: &s})
 	send(tray.ToIcon{Type: tray.TypeShowSetup})
 	waitFor("the setup window did not open", func() bool { return find() != 0 && user("IsWindowVisible", find()) != 0 })
@@ -152,9 +156,9 @@ func TestRealHelper(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	// Every button is there and shown: Start at sign-in, Sign in, a
-	// Disconnect for each phone, Close.
-	if n, want := visibleButtons(find()), 2+len(s.Devices)+1; n != want {
+	// Every button is there and shown: Start at sign-in, Sign in, the
+	// AIs', a Disconnect for each phone, Close.
+	if n, want := visibleButtons(find()), 2+aiButtons+len(s.Devices)+1; n != want {
 		t.Errorf("%d buttons shown, want %d", n, want)
 	}
 	// The keys: the focus is on the first button, Tab moves it, a new
@@ -168,12 +172,22 @@ func TestRealHelper(t *testing.T) {
 	waitFor("Tab did not move the focus", func() bool { return focusName(h) == "step:tailscale:button" })
 	s.Devices = s.Devices[:1]
 	send(tray.ToIcon{Type: tray.TypeState, State: &s})
-	waitFor("the new state was not shown", func() bool { return visibleButtons(h) == 2+1+1 })
+	waitFor("the new state was not shown", func() bool { return visibleButtons(h) == 2+aiButtons+1+1 })
 	if got := focusName(h); got != "step:tailscale:button" {
 		t.Errorf("focus on %q after a new state", got)
 	}
 	key(h, vkReturn)
 	request(`"do":"tailscale-login"`)
+	// The next button is Claude Code's Sign in: it asks the agent, which
+	// starts the sign-in (here nobody does). The install page and copy
+	// buttons are not pressed: they would open the browser and change the
+	// clipboard of this PC.
+	// (Its text is the same as the Tailscale step's: told apart by window.)
+	tsButton := focusOf(h)
+	key(h, vkTab)
+	waitFor("Tab did not reach the AI's button", func() bool { return focusOf(h) != tsButton && focusName(h) == "step:tailscale:button" })
+	key(h, vkReturn)
+	request(`"do":"ai-login","arg":"claude"`)
 	// Many phones: eight are listed with a line for the rest, and the
 	// window stays on the screen's work area.
 	for i := range 30 {
@@ -182,7 +196,7 @@ func TestRealHelper(t *testing.T) {
 	send(tray.ToIcon{Type: tray.TypeState, State: &s})
 	waitFor("the many phones were not shown", func() bool { return visibleButtons(h) > 4 })
 	time.Sleep(500 * time.Millisecond)
-	if n := visibleButtons(h); n > 2+tray.HelperMaxDevices+1 {
+	if n := visibleButtons(h); n > 2+aiButtons+tray.HelperMaxDevices+1 {
 		t.Errorf("%d buttons for 31 phones", n)
 	}
 	var wr rect
@@ -318,7 +332,7 @@ func focusName(h uintptr) string {
 	switch text {
 	case "로그인할 때 켜기":
 		return "step:agent:button"
-	case "로그인":
+	case "로그인": // also an AI's Sign in: tell them apart by window
 		return "step:tailscale:button"
 	case "닫기":
 		return "close"

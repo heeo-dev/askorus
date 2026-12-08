@@ -91,6 +91,7 @@ func trayWindow() int {
 		return trayExitNoScreen
 	}
 	logf := func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) }
+	win.CopyText = clipboardWrite
 	if err := win.Run(os.Stdin, os.Stdout, logf); err != nil {
 		logf("%v", err)
 		return 1

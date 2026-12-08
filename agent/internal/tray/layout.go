@@ -116,6 +116,11 @@ func layoutHelper(v HelperView, m Measure, dpi, n int) Layout {
 	for _, d := range v.Devices {
 		labels = append(labels, d.Button.Label)
 	}
+	for _, a := range v.AIs {
+		for _, b := range a.Buttons {
+			labels = append(labels, b.Label)
+		}
+	}
 	for _, l := range labels {
 		w, h := button(l)
 		colW, btnH = max(colW, w), max(btnH, h)
@@ -131,9 +136,22 @@ func layoutHelper(v HelperView, m Measure, dpi, n int) Layout {
 		w, _ := m(s.Title, FontBold, 0)
 		titleW = max(titleW, w)
 	}
+	for _, a := range v.AIs { // drawn one mark further in
+		w, _ := m(a.Name, FontBold, 0)
+		titleW = max(titleW, markW+w)
+	}
 	charW, _ := m("0", FontBody, 0)
 	textMin := max(px(240), titleW, 24*charW)
 	width := max(px(HelperWidth), 2*margin+markW+textMin+gap+colW)
+	// An AI's line has its buttons side by side and its name and note
+	// left of them, one mark in.
+	for _, a := range v.AIs {
+		if n := len(a.Buttons); n > 1 {
+			nameW, _ := m(a.Name, FontBold, 0)
+			noteW, _ := m(a.Note, FontBody, 0)
+			width = max(width, 2*margin+2*markW+max(nameW, min(noteW, textMin))+gap+n*colW+(n-1)*gap)
+		}
+	}
 
 	l := Layout{W: width}
 	add := func(c Control) { l.Controls = append(l.Controls, c) }
@@ -163,6 +181,9 @@ func layoutHelper(v HelperView, m Measure, dpi, n int) Layout {
 			row = max(row, btnH)
 		}
 		y += row + rowGap
+		if s.ID == StepAI {
+			y = layoutAIs(v.AIs, m, px, y, textX, markW, gap, right, colW, btnH, add, action)
+		}
 	}
 
 	_, h = m(v.DevicesTitle, FontBold, content)
@@ -195,6 +216,41 @@ func layoutHelper(v HelperView, m Measure, dpi, n int) Layout {
 	add(Control{Kind: KindButton, Name: "close", Text: v.Close, Font: FontBody, X: width - margin - closeW, Y: y, W: closeW, H: btnH, Action: ActionClose})
 	l.H = y + btnH + margin
 	return l
+}
+
+// layoutAIs places the AI step's lines from y, one mark in from the
+// steps: each AI's mark, its name and note, and its buttons side by side,
+// the last in the buttons' column (the notes are short, so the window
+// stays low with all four AIs to install). It returns where the next row
+// starts.
+func layoutAIs(ais []HelperAI, m Measure, px func(int) int, y, x, markW, gap, right, colW, btnH int,
+	add func(Control), action func(Item) int) int {
+	textX := x + markW
+	for _, a := range ais {
+		n := len(a.Buttons)
+		left := right - (n-1)*(colW+gap) // the first button's place
+		textW := right - gap - textX
+		if n > 0 {
+			textW = left - gap - textX
+		}
+		_, th := m(a.Name, FontBold, textW)
+		_, nh := m(a.Note, FontBody, textW)
+		add(Control{Kind: KindMark, Name: "ai:" + a.ID + ":mark", Text: MarkText(a.Mark), Font: FontBold, Mark: a.Mark, X: x, Y: y, W: markW - gap, H: th})
+		add(Control{Kind: KindText, Name: "ai:" + a.ID + ":name", Text: a.Name, Font: FontBold, X: textX, Y: y, W: textW, H: th})
+		add(Control{Kind: KindText, Name: "ai:" + a.ID + ":note", Text: a.Note, Font: FontBody, X: textX, Y: y + th + px(2), W: textW, H: nh})
+		row := th + px(2) + nh
+		for i, b := range a.Buttons {
+			add(Control{Kind: KindButton, Name: "ai:" + a.ID + ":button:" + strconv.Itoa(i), Text: b.Label, Font: FontBody, X: left + i*(colW+gap), Y: y, W: colW, H: btnH, Action: action(b)})
+		}
+		if n > 0 {
+			row = max(row, btnH)
+		}
+		y += row + gap
+	}
+	if len(ais) > 0 {
+		y += px(14) - gap
+	}
+	return y
 }
 
 func deviceName(i int, part string) string {

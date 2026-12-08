@@ -396,3 +396,38 @@ func TestUpdaterOrigins(t *testing.T) {
 		t.Fatalf("progress: %+v", pr)
 	}
 }
+
+// R-240: the first start after an update settles the record before
+// shell-sync takes the update's locks; the other way round the record was
+// left as Finishing once more (#88 review).
+func TestSettleBeforeShellSync(t *testing.T) {
+	e := newPhoneEnv(t)
+	saved := shellSyncStart
+	t.Cleanup(func() { shellSyncStart = saved })
+	locks, err := changeLocks(e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	synced := false
+	// shell-sync (pretend pid 600) holds every lock from the moment it starts.
+	shellSyncStart = func(interface{ Warn(string, ...any) }) {
+		synced = true
+		e.mu.Lock()
+		e.alive[600] = true
+		e.mu.Unlock()
+		for _, d := range locks {
+			if _, err := update.Lock(d, 600, updatePID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	version = "0.5.1"
+	update.WriteProgress(e.dir, update.Progress{From: "0.5.0", To: "0.5.1", State: update.ProgressFinishing, At: time.Now()})
+	settleThenSync(e.dir, nil)
+	if !synced {
+		t.Fatal("shell-sync did not start")
+	}
+	if pr, _ := update.ReadProgress(e.dir); pr.State != update.ProgressDone {
+		t.Errorf("the record was left: %+v", pr)
+	}
+}

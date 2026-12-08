@@ -203,6 +203,15 @@ func vendorArch() string {
 // Agent returns "codex".
 func (a *Adapter) Agent() string { return Name }
 
+// LoginCommand is codex's own sign-in, for the setup window's AI step
+// (#59): the real codex.exe and `login`, nothing else.
+func (a *Adapter) LoginCommand() (string, []string, error) {
+	if a.exeErr != nil {
+		return "", nil, a.exeErr
+	}
+	return a.exe, []string{"login"}, nil
+}
+
 // Info reports the version; asking is the only capability for now.
 func (a *Adapter) Info(ctx context.Context) core.AdapterInfo {
 	info := core.AdapterInfo{Agent: Name, Capabilities: []core.Capability{}}

@@ -1,17 +1,13 @@
 package tray
 
-import (
-	"fmt"
-	"strings"
-)
+import "fmt"
 
 // The setup window (part 29): the steps of `askorus-agent setup` as one
 // checklist, each with a mark and at most one button, and the paired
 // devices with a button to disconnect each. The order is a suggestion
 // only; nothing is locked. It has no way to pair a phone (decision I): a
 // phone pairs from the app, and the PC answers in the window that comes up
-// then. The AI step has its buttons from PR-6; until then it shows the
-// AIs' state only.
+// then. The AI step has a line for each AI (ai.go).
 
 // The marks of a step.
 const (
@@ -56,9 +52,11 @@ type HelperDevice struct {
 
 // HelperView is everything the setup window shows.
 type HelperView struct {
-	Title        string         `json:"title"`
-	Intro        string         `json:"intro"`
-	Steps        []HelperStep   `json:"steps"`
+	Title string       `json:"title"`
+	Intro string       `json:"intro"`
+	Steps []HelperStep `json:"steps"`
+	// AIs are the AI step's lines, drawn under it.
+	AIs          []HelperAI     `json:"ais,omitempty"`
 	DevicesTitle string         `json:"devicesTitle"`
 	NoDevices    string         `json:"noDevices,omitempty"` // shown when Devices is empty
 	Devices      []HelperDevice `json:"devices,omitempty"`
@@ -75,7 +73,10 @@ type helperText struct {
 	agent, agentOn, agentAutostartOff, autostartButton string
 	tailscale, tsSignedIn, tsSignedInAs, tsSignIn      string
 	tsExpiring, signInButton                           string
-	ai, aiReady, aiExpiring, aiNone                    string
+	ai, aiSome, aiNone                                 string
+	aiReadyOne, aiEnding, aiSignedOut, agySignIn       string
+	aiMissing                                          string
+	installPage, copyInstall                           string
 	phone, phoneNone, phoneSome, phoneAsks             string
 	devices, noDevices, disconnect, close              string
 	moreDevices                                        string
@@ -106,9 +107,15 @@ var helperTexts = map[string]helperText{
 		tsExpiring:        "로그인이 %s에 끝납니다. 끝나면 여기서 다시 로그인하세요.",
 		signInButton:      "로그인",
 		ai:                "3. AI",
-		aiReady:           "준비됨: %s",
-		aiExpiring:        "%s 로그인이 곧 끝납니다. 터미널에서 askorus-agent check로 확인하세요.",
-		aiNone:            "쓸 수 있는 AI가 없습니다. 터미널에서 askorus-agent check로 확인하세요.",
+		aiSome:            "%d개 준비됨. 하나만 있어도 폰에서 물을 수 있습니다.",
+		aiNone:            "쓸 수 있는 AI가 없습니다. 아래에서 하나를 설치하고 로그인하세요.",
+		aiReadyOne:        "준비됨",
+		aiEnding:          "로그인이 곧 끝납니다.",
+		aiSignedOut:       "로그인이 필요합니다.",
+		agySignIn:         "터미널에서 agy를 한 번 실행하고 Google 계정으로 로그인하세요.",
+		aiMissing:         "이 PC에 없습니다.",
+		installPage:       "설치 페이지",
+		copyInstall:       "설치 명령 복사",
 		phone:             "4. 폰",
 		phoneNone:         "폰의 Askorus 앱에서 이 PC를 고르고 짝 맺기를 누르면, 이 PC에 묻는 창이 뜹니다.",
 		phoneSome:         "짝 맺은 폰 %d대. 다른 폰도 앱에서 이 PC를 고르고 짝 맺기를 누르면, 이 PC에 묻는 창이 뜹니다.",
@@ -133,9 +140,15 @@ var helperTexts = map[string]helperText{
 		tsExpiring:        "The sign-in ends on %s. Then sign in again here.",
 		signInButton:      "Sign in",
 		ai:                "3. AI",
-		aiReady:           "Ready: %s",
-		aiExpiring:        "The %s sign-in ends soon. See askorus-agent check in a terminal.",
-		aiNone:            "No AI is ready. See askorus-agent check in a terminal.",
+		aiSome:            "%d ready. One is enough to ask from your phone.",
+		aiNone:            "No AI is ready. Install one below and sign in.",
+		aiReadyOne:        "Ready",
+		aiEnding:          "The sign-in ends soon.",
+		aiSignedOut:       "Not signed in.",
+		agySignIn:         "Run agy once in a terminal and sign in with your Google account.",
+		aiMissing:         "Not on this PC.",
+		installPage:       "Install page",
+		copyInstall:       "Copy install command",
 		phone:             "4. Phone",
 		phoneNone:         "In the Askorus app on your phone, pick this PC and tap pair: a window then asks on this PC.",
 		phoneSome:         "%d paired. Another phone pairs the same way: pick this PC in the app and tap pair, and a window asks on this PC.",
@@ -179,28 +192,9 @@ func Helper(s Snapshot) HelperView {
 		ts.Note = t.tsSignedIn
 	}
 
-	ai := HelperStep{ID: StepAI, Mark: MarkOK, Title: t.ai}
-	var ready []string
-	expiring := ""
-	for _, a := range s.AIs {
-		switch a.State {
-		case AIReady:
-			ready = append(ready, a.Name)
-		case AIExpiring:
-			ready = append(ready, a.Name)
-			if expiring == "" {
-				expiring = a.Name
-			}
-		}
-	}
-	switch {
-	case len(ready) == 0:
-		ai.Mark, ai.Note = MarkTodo, t.aiNone
-	case expiring != "":
-		ai.Mark, ai.Note = MarkTodo, fmt.Sprintf(t.aiReady, strings.Join(ready, ", "))+" "+fmt.Sprintf(t.aiExpiring, expiring)
-	default:
-		ai.Note = fmt.Sprintf(t.aiReady, strings.Join(ready, ", "))
-	}
+	ai := HelperStep{ID: StepAI, Title: t.ai}
+	ai.Mark, ai.Note = aiStepNote(t, s)
+	v.AIs = aiRows(t, s)
 
 	// No button: pairing starts on the phone (decision I).
 	phone := HelperStep{ID: StepPhone, Mark: MarkWait, Title: t.phone, Note: t.phoneNone}

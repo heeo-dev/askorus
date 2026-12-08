@@ -13,6 +13,8 @@ type words struct {
 	updateRefused, updateChanged, updateFailedRecently, updateOff  string
 	noLoginLink, autostartFailed, failed                           string
 	started                                                        string
+	keyEnds, aiEnds, aiSignedOut, pairAsks, updated, rolledBack    string
+	installCopied, aiLoginFailed                                   string
 }
 
 var wordsBy = map[string]words{
@@ -38,6 +40,14 @@ var wordsBy = map[string]words{
 		autostartFailed:      "로그인할 때 켜기를 바꾸지 못했습니다. 터미널에서 askorus-agent autostart를 실행해 보세요.",
 		failed:               "하지 못했습니다. 기록 폴더의 agent.log에 까닭이 있습니다.",
 		started:              "Askorus가 켜졌습니다. 폰에서 이 PC를 쓸 수 있습니다.",
+		keyEnds:              "이 PC의 Tailscale 로그인이 %s에 끝납니다. 끝나면 설정 도우미에서 다시 로그인하세요.",
+		aiEnds:               "%s 로그인이 곧 끝납니다. 설정 도우미에서 다시 로그인하세요.",
+		aiSignedOut:          "%s 로그인이 끝났습니다. 설정 도우미에서 다시 로그인하세요.",
+		pairAsks:             "폰이 이 PC와 짝 맺기를 기다립니다. 화면에 뜬 창에서 답하세요.",
+		updated:              "Askorus 에이전트를 %s 버전으로 업데이트했습니다.",
+		rolledBack:           "%s 버전이 켜지지 않아 이전 버전으로 되돌렸습니다.",
+		installCopied:        "설치 명령을 복사했습니다. PowerShell에 붙여 넣어 실행하세요.",
+		aiLoginFailed:        "로그인 창을 열지 못했습니다. 터미널에서 askorus-agent check로 확인하세요.",
 	},
 	LangEn: {
 		confirmRevoke: "Disconnect %s?\n\nThis phone cannot reach this PC until it pairs again.",
@@ -61,6 +71,14 @@ var wordsBy = map[string]words{
 		autostartFailed:      "Start at sign-in could not be changed. Try askorus-agent autostart in a terminal.",
 		failed:               "That did not work. agent.log in the logs folder says why.",
 		started:              "Askorus is running. Phones can use this PC.",
+		keyEnds:              "This PC's Tailscale sign-in ends on %s. Then sign in again in the setup window.",
+		aiEnds:               "The %s sign-in ends soon. Sign in again in the setup window.",
+		aiSignedOut:          "The %s sign-in has ended. Sign in again in the setup window.",
+		pairAsks:             "A phone waits to pair with this PC. Answer in the window on the screen.",
+		updated:              "The Askorus agent was updated to %s.",
+		rolledBack:           "Version %s did not come up, so the agent went back to the version before.",
+		installCopied:        "The install command was copied. Paste it into PowerShell and run it.",
+		aiLoginFailed:        "The sign-in window did not open. See askorus-agent check in a terminal.",
 	},
 }
 
@@ -117,6 +135,17 @@ const (
 	// NoteStarted is said when the agent was started from Explorer or the
 	// Start menu and its setup is done (part 29).
 	NoteStarted = "started"
+	// Told once each (decision O, Due): arg is a date or a version or an
+	// AI's name.
+	NoteKeyEnds     = "key-ends"
+	NoteAIEnds      = "ai-ends"
+	NoteAISignedOut = "ai-signed-out"
+	NotePairAsks    = "pair-asks"
+	NoteUpdated     = "updated"
+	NoteRolledBack  = "rolled-back"
+	// The setup window's AI step.
+	NoteInstallCopied = "install-copied"
+	NoteAILoginFailed = "ai-login-failed"
 )
 
 // Note is the balloon of kind in lang; arg fills a version where the kind
@@ -145,6 +174,22 @@ func Note(lang, kind, arg string) Notice {
 		text = w.autostartFailed
 	case NoteStarted:
 		text = w.started
+	case NoteKeyEnds:
+		text = fmt.Sprintf(w.keyEnds, arg)
+	case NoteAIEnds:
+		text = fmt.Sprintf(w.aiEnds, arg)
+	case NoteAISignedOut:
+		text = fmt.Sprintf(w.aiSignedOut, arg)
+	case NotePairAsks:
+		text = w.pairAsks
+	case NoteUpdated:
+		text = fmt.Sprintf(w.updated, arg)
+	case NoteRolledBack:
+		text = fmt.Sprintf(w.rolledBack, arg)
+	case NoteInstallCopied:
+		text = w.installCopied
+	case NoteAILoginFailed:
+		text = w.aiLoginFailed
 	default:
 		text = w.failed
 	}

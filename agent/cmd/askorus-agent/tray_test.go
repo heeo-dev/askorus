@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -524,10 +525,20 @@ func TestTrayWorkOthers(t *testing.T) {
 	if logout != 1 || len(auto) != 2 || !auto[0] || auto[1] {
 		t.Fatalf("logout %d autostart %v", logout, auto)
 	}
-	// ai-login waits for the setup window's AI step (PR-6): nothing is done.
-	do(tray.Request{Do: tray.DoAILogin, Arg: "claude"})
-	if ms := got(); len(ms) != 0 || quit != 0 {
-		t.Fatalf("ai-login did something: %+v quit %d", ms, quit)
+	// ai-login (R-241): started, open already or signed in meanwhile say
+	// nothing; another failure says the window did not open.
+	for _, c := range []struct {
+		err  error
+		told bool
+	}{{nil, false}, {errAILoginOpen, false}, {errAISignedIn, false}, {errAINoLogin, true}, {errors.New("no"), true}} {
+		var asked []string
+		w.aiLogin = func(id string) error { asked = append(asked, id); return c.err }
+		do2, got2 := actRig(t, w)
+		do2(tray.Request{Do: tray.DoAILogin, Arg: "codex"})
+		ms := got2()
+		if !slices.Equal(asked, []string{"codex"}) || (len(ms) == 1) != c.told || (c.told && ms[0].Notice.Text != noteText(tray.NoteAILoginFailed, "")) || quit != 0 {
+			t.Fatalf("ai-login %v: asked %v, told %+v", c.err, asked, ms)
+		}
 	}
 	do(tray.Request{Do: tray.DoQuit})
 	if quit != 1 {

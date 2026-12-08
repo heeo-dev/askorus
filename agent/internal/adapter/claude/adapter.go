@@ -184,6 +184,18 @@ func (a *Adapter) OnServerState(f func(folder string, st core.ServeStatus)) { a.
 // Agent returns "claude".
 func (a *Adapter) Agent() string { return Name }
 
+// LoginCommand is claude's own sign-in, for the setup window's AI step
+// (#59): the exe found at start and `auth login`, nothing else.
+func (a *Adapter) LoginCommand() (string, []string, error) {
+	if a.runner == nil {
+		if a.runnerErr != nil {
+			return "", nil, a.runnerErr
+		}
+		return "", nil, ErrNotFound
+	}
+	return a.runner.Path(), []string{"auth", "login"}, nil
+}
+
 // capabilities lists what works here; serve needs a pseudo console.
 func (a *Adapter) capabilities() []core.Capability {
 	caps := []core.Capability{core.CapList, core.CapPreview} // preview only reads transcripts

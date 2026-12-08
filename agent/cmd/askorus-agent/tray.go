@@ -95,7 +95,9 @@ type trayHost struct {
 	snapshot func() tray.Snapshot
 	// act carries out a checked request; it may take a while (it runs on
 	// its own goroutine) and tells the person through the host.
-	act  func(h *trayHost, r tray.Request)
+	act func(h *trayHost, r tray.Request)
+	// due is what the icon tells by itself now, each thing once (nil: nothing).
+	due  func(s tray.Snapshot) []tray.Notice
 	now  func() time.Time
 	kick chan struct{}
 	out  chan tray.ToIcon
@@ -166,6 +168,18 @@ func (h *trayHost) run(ctx context.Context) {
 			return
 		}
 		s := h.snapshot()
+		// The balloons after the state, while an icon is there to show
+		// them (what it could not show is told when one is).
+		defer func() {
+			if h.due == nil || child == nil {
+				return
+			}
+			for _, n := range h.due(s) {
+				if b, err := tray.EncodeToIcon(tray.ToIcon{Type: tray.TypeNotify, Notice: noticePtr(n)}); err == nil {
+					_ = child.Send(b)
+				}
+			}
+		}()
 		key := s
 		key.Now = time.Time{}
 		k, _ := tray.EncodeToIcon(tray.ToIcon{Type: tray.TypeState, State: &key})

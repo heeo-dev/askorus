@@ -391,9 +391,10 @@ func serve(dir string, args []string) error {
 	if err != nil {
 		return err
 	}
-	// The Start menu shortcut and the Settings › Apps entry of an agent an
-	// update or the one-line install put in place (decision G).
-	shellSyncLater(logger)
+	// The last update's record, then the Start menu shortcut and the
+	// Settings › Apps entry of an agent an update or the one-line install
+	// put in place (decision G).
+	settleThenSync(dir, logger)
 	if announce {
 		logger.Info("started from Explorer or the Start menu")
 	}
@@ -416,7 +417,6 @@ func serve(dir string, args []string) error {
 	}}
 	defer bound.finishAfter(func() { closeLog() })
 	bound.beginWhenAsked(ctx, stopReq, handedOver)
-	settleProgress(dir)
 
 	// The agent's own device on the person's Tailscale network (#57): the
 	// only way phones reach the API, and what says who each request is from.
