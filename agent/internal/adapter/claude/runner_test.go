@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -195,5 +197,49 @@ func TestServeLogReasonLeavesTheScreenOut(t *testing.T) {
 	}
 	if got := ServeLogReason(core.ServeStatus{State: core.ServeExternal, Error: "pid 12"}); got != "pid 12" {
 		t.Errorf("external = %q", got)
+	}
+}
+
+// R-258 (security check after #89): claude is found and checked as the
+// other AIs are. On Windows claude.exe on PATH wins over an npm claude.cmd
+// before it, and a PATH with only claude.cmd says it is a script; a
+// setting that names no existing file is not taken; and every run checks
+// the file again (RunFor and the long run's start), so a claude swapped
+// for a script after the start does not run.
+func TestRunnerFoundAndCheckedAsTheOthers(t *testing.T) {
+	cmdDir, exeDir := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(cmdDir, "claude.cmd"), []byte("@echo off\n"), 0o755)
+	if runtime.GOOS == "windows" {
+		t.Setenv("PATH", cmdDir)
+		if _, err := NewRunner(""); !errors.Is(err, ErrScript) {
+			t.Errorf("only claude.cmd on PATH: %v", err)
+		}
+		exe := filepath.Join(exeDir, "claude.exe")
+		os.WriteFile(exe, []byte("MZ"), 0o755)
+		t.Setenv("PATH", cmdDir+string(os.PathListSeparator)+exeDir)
+		if r, err := NewRunner(""); err != nil || !strings.EqualFold(r.Path(), exe) {
+			t.Errorf("claude.cmd before claude.exe on PATH: %v %v", r, err)
+		}
+	}
+	if _, err := NewRunner(filepath.Join(exeDir, "nope", "claude.exe")); err == nil {
+		t.Error("a setting that names no file was taken")
+	}
+
+	r, _ := fakeRunner(t)
+	a := New(Options{ClaudeDir: t.TempDir(), ClaudePath: r.Path()})
+	if _, err := a.srv.exe(); err != nil {
+		t.Fatalf("the long run's claude: %v", err)
+	}
+	run := a.run()
+	run.exe = filepath.Join(t.TempDir(), "claude.exe") // gone
+	if _, err := run.Run(context.Background(), "", "--version"); err == nil {
+		t.Error("RunFor ran a file that is not there")
+	}
+	run.exe = filepath.Join(cmdDir, "claude.cmd")
+	if _, err := run.Run(context.Background(), "", "--version"); !errors.Is(err, ErrScript) {
+		t.Errorf("RunFor ran a script: %v", err)
+	}
+	if _, err := a.srv.exe(); !errors.Is(err, ErrScript) {
+		t.Errorf("the long run started a script: %v", err)
 	}
 }

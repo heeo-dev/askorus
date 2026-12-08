@@ -148,7 +148,8 @@ func New(opts Options) *Adapter {
 			if r == nil {
 				return "", ErrNotFound
 			}
-			return r.Path(), nil
+			// Checked at every start, as every other run of claude.
+			return r.Path(), proc.CheckExe(r.Path())
 		},
 		start:   startPTY,
 		pointer: livePointer(projects),
