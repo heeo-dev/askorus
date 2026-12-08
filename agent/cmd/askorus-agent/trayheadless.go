@@ -10,6 +10,8 @@ package main
 //   state.json  the last snapshot, with the picture, status line and menu
 //   notes.txt   the balloons, one per line
 //   urls.txt    the links it was told to open, one per line
+//   shown.txt   a line each time it was told to open the setup window
+//   setup.json  the setup window as the last state makes it (tray.Helper)
 //   send        lines to send to the agent as they are; taken and removed
 //   ended       written when the agent's pipe ended
 
@@ -126,10 +128,14 @@ func trayHeadless(folder string, in io.Reader, out io.Writer) int {
 			labels(tray.Menu(*m.State), "")
 			b, _ := json.MarshalIndent(v, "", "  ")
 			_ = config.WriteFileAtomic(filepath.Join(folder, "state.json"), append(b, '\n'))
+			b, _ = json.MarshalIndent(tray.Helper(*m.State), "", "  ")
+			_ = config.WriteFileAtomic(filepath.Join(folder, "setup.json"), append(b, '\n'))
 		case tray.TypeNotify:
 			appendLine(filepath.Join(folder, "notes.txt"), m.Notice.Text)
 		case tray.TypeOpenURL:
 			appendLine(filepath.Join(folder, "urls.txt"), m.URL)
+		case tray.TypeShowSetup:
+			appendLine(filepath.Join(folder, "shown.txt"), "show-setup")
 		}
 	}
 }

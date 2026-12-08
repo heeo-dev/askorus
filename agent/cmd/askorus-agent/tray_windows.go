@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -94,4 +96,105 @@ func trayWindow() int {
 		return 1
 	}
 	return 0
+}
+
+// showSetupEvent names the event that asks the running agent of port for
+// its setup window. Local\ keeps it inside this Windows session.
+func showSetupEvent(port int) string { return fmt.Sprintf(`Local\AskorusShowHelper-%d`, port) }
+
+// watchShowSetup calls show each time the event is set, until ctx ends.
+// It uses kernel32 only (serve never loads user32).
+func watchShowSetup(ctx context.Context, port int, show func()) error {
+	name, err := windows.UTF16PtrFromString(showSetupEvent(port))
+	if err != nil {
+		return err
+	}
+	ev, err := windows.CreateEvent(nil, 0, 0, name)
+	if ev == 0 {
+		return err
+	}
+	stop, err := windows.CreateEvent(nil, 1, 0, nil)
+	if stop == 0 {
+		windows.CloseHandle(ev)
+		return err
+	}
+	go func() {
+		<-ctx.Done()
+		windows.SetEvent(stop)
+	}()
+	go func() {
+		defer windows.CloseHandle(ev)
+		defer windows.CloseHandle(stop)
+		for {
+			r, err := windows.WaitForMultipleObjects([]windows.Handle{ev, stop}, false, windows.INFINITE)
+			if err != nil || r != windows.WAIT_OBJECT_0 {
+				return
+			}
+			show()
+		}
+	}()
+	return nil
+}
+
+// signalShowSetup asks the running agent of port (its folder dir) for its
+// setup window. Windows lets a window come to the front only from the
+// process the person works in, so this command, run in their terminal,
+// first lets the agent's icon process do it; without that the window may
+// open behind and only its taskbar button flash (#86 review).
+func signalShowSetup(dir string, port int) error {
+	name, err := windows.UTF16PtrFromString(showSetupEvent(port))
+	if err != nil {
+		return err
+	}
+	const eventModifyState = 0x0002
+	ev, err := windows.OpenEvent(eventModifyState, false, name)
+	if err != nil {
+		return errNoShowSetup
+	}
+	defer windows.CloseHandle(ev)
+	for _, pid := range trayChildren(readPID(dir)) {
+		allowForeground(pid)
+	}
+	return windows.SetEvent(ev)
+}
+
+// trayChildren are the processes of the agent's own program that the
+// agent with process id agent started: its icon (tray-ui), not the AIs.
+func trayChildren(agent int) []uint32 {
+	if agent <= 0 {
+		return nil
+	}
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return nil
+	}
+	defer windows.CloseHandle(snap)
+	type proc struct {
+		parent uint32
+		exe    string
+	}
+	all := map[uint32]proc{}
+	var e windows.ProcessEntry32
+	e.Size = uint32(unsafe.Sizeof(e))
+	for err := windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+		all[e.ProcessID] = proc{e.ParentProcessID, windows.UTF16ToString(e.ExeFile[:])}
+	}
+	self, ok := all[uint32(agent)]
+	if !ok {
+		return nil
+	}
+	var kids []uint32
+	for pid, p := range all {
+		if p.parent == uint32(agent) && strings.EqualFold(p.exe, self.exe) {
+			kids = append(kids, pid)
+		}
+	}
+	return kids
+}
+
+// allowForeground is user32's AllowSetForegroundWindow. Only this short
+// command loads user32 for it; serve never does.
+func allowForeground(pid uint32) bool {
+	r, _, _ := windows.NewLazySystemDLL("user32.dll").NewProc("AllowSetForegroundWindow").Call(uintptr(pid))
+	return r != 0
 }

@@ -113,9 +113,9 @@ Usage / 사용법:
   askorus-agent autostart on | off | status
       start the agent at logon, with normal rights
       로그인할 때 에이전트를 일반 권한으로 켭니다
-  askorus-agent tray on | off | status
-      show the agent's icon in the Windows taskbar while it runs (on by default)
-      에이전트가 도는 동안 Windows 작업표시줄에 아이콘을 보입니다 (기본은 켬)
+  askorus-agent tray on | off | status | show
+      show the agent's icon in the Windows taskbar while it runs (on by default); show opens its setup window
+      에이전트가 도는 동안 Windows 작업표시줄에 아이콘을 보입니다 (기본은 켬). show는 설정 도우미를 엽니다
   askorus-agent path on | off | status
       put the folder of this askorus-agent program on this user's PATH
       이 askorus-agent 프로그램이 있는 폴더를 이 사용자의 PATH에 넣습니다
@@ -522,7 +522,7 @@ func serve(dir string, args []string) error {
 	defer stopTray()
 	var icon *trayHost
 	if trayMayRun() {
-		icon = startTray(trayCtx, &trayDeps{dir: dir, logger: logger, watch: watch, store: store, pairer: pairer,
+		icon = startTray(trayCtx, &trayDeps{dir: dir, port: cfg.Port, logger: logger, watch: watch, store: store, pairer: pairer,
 			adapters: append([]core.Adapter{adapter}, askOnly...), updater: updater, work: apiSrv,
 			quit: func() { quitOnce.Do(func() { close(quitReq) }) }})
 	}

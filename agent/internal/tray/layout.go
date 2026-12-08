@@ -1,0 +1,198 @@
+package tray
+
+import "strconv"
+
+// The setup window's layout, apart from Win32 so it can be tried at any
+// text size on every OS: the window measures its text with the fonts it
+// really uses (the system's message font at the window's DPI, so Windows'
+// text size and display scale both count), and every place comes from
+// those measures. Text is never cut: a note that does not fit wraps and its
+// line grows.
+
+// Font is one of the setup window's fonts.
+type Font int
+
+const (
+	FontBody Font = iota
+	FontBold
+)
+
+// Measure gives the size of text in font f, broken into lines no wider
+// than width (0: one line).
+type Measure func(text string, f Font, width int) (w, h int)
+
+// The kinds of control.
+const (
+	KindText   = "text"
+	KindMark   = "mark"
+	KindButton = "button"
+)
+
+// ActionClose is the Close button's action.
+const ActionClose = -1
+
+// Control is one control of the setup window, in pixels.
+type Control struct {
+	Kind string `json:"kind"`
+	// Name says what it is, such as "step:phone:note": for tests.
+	Name       string `json:"name"`
+	Text       string `json:"text"`
+	Font       Font   `json:"font"`
+	Mark       string `json:"mark,omitempty"`
+	X, Y, W, H int
+	// Action is what a button does: an index into Layout.Actions, or
+	// ActionClose.
+	Action int `json:"action"`
+}
+
+// Layout is the setup window's client area and controls.
+type Layout struct {
+	W, H     int
+	Controls []Control
+	Actions  []Item
+}
+
+// HelperWidth is the setup window's least client width, in pixels at 96
+// DPI; larger text makes it wider.
+const HelperWidth = 560
+
+// LayoutHelper places v at dpi, measuring with m. When the window would be
+// taller than maxH (the screen's work area less the frame; 0: no limit),
+// it lists fewer devices and says how many more there are; it does not
+// scroll.
+func LayoutHelper(v HelperView, m Measure, dpi, maxH int) Layout {
+	l := layoutHelper(v, m, dpi, len(v.Devices))
+	for n := len(v.Devices) - 1; maxH > 0 && l.H > maxH && n >= 0; n-- {
+		l = layoutHelper(v, m, dpi, n)
+	}
+	return l
+}
+
+// FocusIndex is the control to give the focus to: the button named name,
+// else the first button; -1 when there is no button.
+func (l Layout) FocusIndex(name string) int {
+	first := -1
+	for i, c := range l.Controls {
+		if c.Kind != KindButton {
+			continue
+		}
+		if c.Name == name && name != "" {
+			return i
+		}
+		if first < 0 {
+			first = i
+		}
+	}
+	return first
+}
+
+// layoutHelper places v with only its first n devices.
+func layoutHelper(v HelperView, m Measure, dpi, n int) Layout {
+	more := v.More + len(v.Devices) - n
+	v.Devices = v.Devices[:n]
+	if dpi <= 0 {
+		dpi = 96
+	}
+	px := func(n int) int { return n * dpi / 96 }
+	margin, gap, rowGap := px(16), px(8), px(14)
+	padX, padY := px(16), px(6)
+
+	button := func(label string) (int, int) {
+		w, h := m(label, FontBody, 0)
+		return w + 2*padX, h + 2*padY
+	}
+	// One width for the buttons on the right, so they make a column.
+	colW, btnH := 0, 0
+	labels := []string{v.Close}
+	for _, s := range v.Steps {
+		if s.Button != nil {
+			labels = append(labels, s.Button.Label)
+		}
+	}
+	for _, d := range v.Devices {
+		labels = append(labels, d.Button.Label)
+	}
+	for _, l := range labels {
+		w, h := button(l)
+		colW, btnH = max(colW, w), max(btnH, h)
+	}
+	markW := 0
+	for _, mk := range []string{MarkOK, MarkTodo, MarkWait} {
+		w, _ := m(MarkText(mk), FontBold, 0)
+		markW = max(markW, w)
+	}
+	markW += gap
+	titleW := 0
+	for _, s := range v.Steps {
+		w, _ := m(s.Title, FontBold, 0)
+		titleW = max(titleW, w)
+	}
+	charW, _ := m("0", FontBody, 0)
+	textMin := max(px(240), titleW, 24*charW)
+	width := max(px(HelperWidth), 2*margin+markW+textMin+gap+colW)
+
+	l := Layout{W: width}
+	add := func(c Control) { l.Controls = append(l.Controls, c) }
+	action := func(it Item) int {
+		l.Actions = append(l.Actions, it)
+		return len(l.Actions) - 1
+	}
+	content := width - 2*margin
+	textX := margin + markW
+	right := width - margin - colW // the buttons' column
+	textW := right - gap - textX
+
+	y := margin
+	_, h := m(v.Intro, FontBody, content)
+	add(Control{Kind: KindText, Name: "intro", Text: v.Intro, Font: FontBody, X: margin, Y: y, W: content, H: h})
+	y += h + rowGap
+
+	for _, s := range v.Steps {
+		_, th := m(s.Title, FontBold, textW)
+		_, nh := m(s.Note, FontBody, textW)
+		add(Control{Kind: KindMark, Name: "step:" + s.ID + ":mark", Text: MarkText(s.Mark), Font: FontBold, Mark: s.Mark, X: margin, Y: y, W: markW - gap, H: th})
+		add(Control{Kind: KindText, Name: "step:" + s.ID + ":title", Text: s.Title, Font: FontBold, X: textX, Y: y, W: textW, H: th})
+		add(Control{Kind: KindText, Name: "step:" + s.ID + ":note", Text: s.Note, Font: FontBody, X: textX, Y: y + th + px(2), W: textW, H: nh})
+		row := th + px(2) + nh
+		if s.Button != nil {
+			add(Control{Kind: KindButton, Name: "step:" + s.ID + ":button", Text: s.Button.Label, Font: FontBody, X: right, Y: y, W: colW, H: btnH, Action: action(*s.Button)})
+			row = max(row, btnH)
+		}
+		y += row + rowGap
+	}
+
+	_, h = m(v.DevicesTitle, FontBold, content)
+	add(Control{Kind: KindText, Name: "devices", Text: v.DevicesTitle, Font: FontBold, X: margin, Y: y, W: content, H: h})
+	y += h + gap
+	if len(v.Devices) == 0 && v.NoDevices != "" {
+		_, h = m(v.NoDevices, FontBody, content)
+		add(Control{Kind: KindText, Name: "devices:none", Text: v.NoDevices, Font: FontBody, X: margin, Y: y, W: content, H: h})
+		y += h + gap
+	}
+	nameX := margin
+	nameW := right - gap - nameX
+	for i, d := range v.Devices {
+		_, nh := m(d.Name, FontBody, nameW)
+		row := max(nh, btnH)
+		add(Control{Kind: KindText, Name: deviceName(i, "name"), Text: d.Name, Font: FontBody, X: nameX, Y: y + (row-nh)/2, W: nameW, H: nh})
+		add(Control{Kind: KindButton, Name: deviceName(i, "button"), Text: d.Button.Label, Font: FontBody, X: right, Y: y + (row-btnH)/2, W: colW, H: btnH, Action: action(d.Button)})
+		y += row + gap
+	}
+	if more > 0 {
+		t := v.MoreText(more)
+		_, h = m(t, FontBody, content)
+		add(Control{Kind: KindText, Name: "devices:more", Text: t, Font: FontBody, X: margin, Y: y, W: content, H: h})
+		y += h + gap
+	}
+
+	y += rowGap - gap
+	closeW, _ := button(v.Close)
+	closeW = max(closeW, px(88))
+	add(Control{Kind: KindButton, Name: "close", Text: v.Close, Font: FontBody, X: width - margin - closeW, Y: y, W: closeW, H: btnH, Action: ActionClose})
+	l.H = y + btnH + margin
+	return l
+}
+
+func deviceName(i int, part string) string {
+	return "device:" + strconv.Itoa(i) + ":" + part
+}

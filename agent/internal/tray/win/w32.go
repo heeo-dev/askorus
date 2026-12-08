@@ -127,10 +127,14 @@ const (
 
 func instance() uintptr { return kernel("GetModuleHandleW", 0) }
 
-// messageLoop runs this thread's messages until WM_QUIT.
-func messageLoop() {
+// messageLoop runs this thread's messages until WM_QUIT. dialog is the
+// window whose keys work as in a dialog (Tab, Esc, Enter), if any.
+func messageLoop(dialog func() uintptr) {
 	var m msg
 	for int32(user("GetMessageW", uintptr(unsafe.Pointer(&m)), 0, 0, 0)) > 0 {
+		if d := dialog(); d != 0 && user("IsDialogMessageW", d, uintptr(unsafe.Pointer(&m))) != 0 {
+			continue
+		}
 		user("TranslateMessage", uintptr(unsafe.Pointer(&m)))
 		user("DispatchMessageW", uintptr(unsafe.Pointer(&m)))
 	}

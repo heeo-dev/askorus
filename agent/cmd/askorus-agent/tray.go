@@ -146,6 +146,7 @@ func (h *trayHost) run(ctx context.Context) {
 		next     time.Time // no start before
 		last     []byte    // the last snapshot sent, without its time
 		lastSent time.Time
+		opened   bool // the first icon of this run has come up
 	)
 	tick := time.NewTicker(trayTick)
 	defer tick.Stop()
@@ -193,6 +194,17 @@ func (h *trayHost) run(ctx context.Context) {
 				child, lines, last = c, c.Lines(), nil
 				h.logger.Info("tray: icon started", "pid", c.PID())
 				send(true)
+				// The setup window opens by itself when the agent starts
+				// before the setup is done (part 29); not again when the
+				// icon is started again.
+				if !opened {
+					opened = true
+					if !h.snapshot().SetupDone {
+						if b, err := tray.EncodeToIcon(tray.ToIcon{Type: tray.TypeShowSetup}); err == nil {
+							_ = child.Send(b)
+						}
+					}
+				}
 			}
 		}
 		var ended <-chan struct{}
@@ -493,16 +505,31 @@ func (c *procChild) Stop() {
 	}
 }
 
-// trayCmd is `askorus-agent tray on | off | status`.
+// errNoShowSetup is a tray show with no agent here that has an icon.
+var errNoShowSetup = errors.New("no running agent with a taskbar icon in this Windows session")
+
+// trayCmd is `askorus-agent tray on | off | status | show`.
 func trayCmd(dir string, args []string, out io.Writer) error {
-	if len(args) != 1 || (args[0] != "on" && args[0] != "off" && args[0] != "status") {
-		return fail("usage: askorus-agent tray on | off | status", "사용법: askorus-agent tray on | off | status")
+	if len(args) != 1 || (args[0] != "on" && args[0] != "off" && args[0] != "status" && args[0] != "show") {
+		return fail("usage: askorus-agent tray on | off | status | show", "사용법: askorus-agent tray on | off | status | show")
 	}
 	cfg, err := config.Load(dir)
 	if err != nil {
 		return err
 	}
 	switch args[0] {
+	case "show":
+		if !traySupported() {
+			return fail("the taskbar icon and its setup window are for Windows only", "작업표시줄 아이콘과 설정 도우미는 Windows에만 있습니다")
+		}
+		if !cfg.TrayOn() {
+			return fail("the taskbar icon is off, and the setup window comes with it: askorus-agent tray on", "작업표시줄 아이콘이 꺼져 있어 설정 도우미도 열 수 없습니다: askorus-agent tray on")
+		}
+		if err := signalShowSetup(dir, cfg.Port); err != nil {
+			return fail("no running agent with a taskbar icon here (askorus-agent start)", "아이콘이 있는 에이전트가 돌고 있지 않습니다 (askorus-agent start)")
+		}
+		say(out, m("the setup window opens on this PC's screen", "이 PC 화면에 설정 도우미가 열립니다"))
+		return nil
 	case "on", "off":
 		on := args[0] == "on"
 		cfg.Tray = &on
