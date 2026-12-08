@@ -114,3 +114,37 @@ func TestInstallTable(t *testing.T) {
 		}
 	}
 }
+
+// R-257 (security check after #89): Codex's line says, before the copy,
+// that its install command runs an internet script past PowerShell's
+// execution policy, and where it is from; the balloon after the copy does
+// not show with notifications off. The other lines do not say it.
+func TestCodexLineSaysWhatItsCommandDoes(t *testing.T) {
+	for lang, want := range map[string][]string{
+		LangEn: {"Not on this PC.", "OpenAI's official Codex repository", "bypassing PowerShell's execution policy"},
+		LangKo: {"이 PC에 없습니다.", "OpenAI의 공식 Codex 저장소", "PowerShell 실행 정책을 우회해"},
+	} {
+		s := helperSnap(lang)
+		s.AIs = nil
+		for _, a := range Helper(s).AIs {
+			has := strings.Contains(a.Note, want[2])
+			if a.ID != "codex" {
+				if has {
+					t.Errorf("%s %s: %q", lang, a.ID, a.Note)
+				}
+				continue
+			}
+			for _, w := range want {
+				if !strings.Contains(a.Note, w) {
+					t.Errorf("%s codex: %q lacks %q", lang, a.Note, w)
+				}
+			}
+		}
+		s.AIs = []AI{{ID: "codex", State: AISignedOut}}
+		for _, a := range Helper(s).AIs {
+			if a.ID == "codex" && strings.Contains(a.Note, want[2]) {
+				t.Errorf("%s: a signed-out Codex says how to install: %q", lang, a.Note)
+			}
+		}
+	}
+}

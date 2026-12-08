@@ -97,6 +97,11 @@ func aiRow(t helperText, id, st string) HelperAI {
 		// The balloon after the copy says to run it in PowerShell.
 		r.Mark, r.Note = MarkWait, t.aiMissing
 		r.Buttons = []Item{{Label: t.installPage, Enabled: true, Local: LocalInstallPage, Arg: id}}
+		// Codex's command passes PowerShell's execution policy by: the
+		// line says so, and where it is from, before the copy (R-257).
+		if id == "codex" {
+			r.Note += " " + t.codexInstall
+		}
 		if InstallCommand(id) != "" {
 			r.Buttons = append(r.Buttons, Item{Label: t.copyInstall, Enabled: true, Local: LocalCopyInstall, Arg: id})
 		}

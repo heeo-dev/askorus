@@ -76,10 +76,13 @@ type helperText struct {
 	ai, aiSome, aiNone                                 string
 	aiReadyOne, aiEnding, aiSignedOut, agySignIn       string
 	aiMissing                                          string
-	installPage, copyInstall                           string
-	phone, phoneNone, phoneSome, phoneAsks             string
-	devices, noDevices, disconnect, close              string
-	moreDevices                                        string
+	// codexInstall: what Codex's install command does, on its line before
+	// the copy (the balloon after it does not show with notifications off).
+	codexInstall                           string
+	installPage, copyInstall               string
+	phone, phoneNone, phoneSome, phoneAsks string
+	devices, noDevices, disconnect, close  string
+	moreDevices                            string
 }
 
 // HelperMaxDevices is the most devices the setup window lists; the rest
@@ -114,6 +117,7 @@ var helperTexts = map[string]helperText{
 		aiSignedOut:       "로그인이 필요합니다.",
 		agySignIn:         "터미널에서 agy를 한 번 실행하고 Google 계정으로 로그인하세요.",
 		aiMissing:         "이 PC에 없습니다.",
+		codexInstall:      "설치 명령(출처: OpenAI의 공식 Codex 저장소 안내)은 인터넷에서 받은 스크립트를 PowerShell 실행 정책을 우회해 바로 실행합니다.",
 		installPage:       "설치 페이지",
 		copyInstall:       "설치 명령 복사",
 		phone:             "4. 폰",
@@ -147,6 +151,7 @@ var helperTexts = map[string]helperText{
 		aiSignedOut:       "Not signed in.",
 		agySignIn:         "Run agy once in a terminal and sign in with your Google account.",
 		aiMissing:         "Not on this PC.",
+		codexInstall:      "Its install command (from OpenAI's official Codex repository) runs a script downloaded from the internet, bypassing PowerShell's execution policy.",
 		installPage:       "Install page",
 		copyInstall:       "Copy install command",
 		phone:             "4. Phone",
