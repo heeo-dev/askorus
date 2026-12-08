@@ -87,9 +87,11 @@ type UpdateBusy struct {
 
 // UpdateLast is the last update's outcome.
 type UpdateLast struct {
-	From   string    `json:"from"`
-	To     string    `json:"to"`
-	State  string    `json:"state"` // swapped, done, rolled-back, failed
+	From  string `json:"from"`
+	To    string `json:"to"`
+	State string `json:"state"` // swapped, done, rolled-back, failed
+	// Reason: an agent since 0.7.0 leaves it out. The record's words can
+	// carry the PC's paths; they stay on the PC (agent.log, update status).
 	Reason string    `json:"reason,omitempty"`
 	At     time.Time `json:"at"`
 	// By is who started it: UpdateByPC or UpdateByPhone (#59). Absent for
@@ -165,7 +167,13 @@ func (s *Server) startUpdate(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrUpdateFailedRecently):
 		writeError(w, http.StatusConflict, CodeUpdateFailedRecently, "this version did not come up a moment ago; try again in an hour")
 	default:
-		writeError(w, http.StatusBadGateway, CodeUpdateCheckFailed, err.Error())
+		// The error's own words can carry the PC's paths (the user's
+		// folder): they go to agent.log, the phone gets the code and fixed
+		// words (security check after #89).
+		if s.o.Logger != nil {
+			s.o.Logger.Warn("update not started", "err", err.Error())
+		}
+		writeError(w, http.StatusBadGateway, CodeUpdateCheckFailed, "the update did not start; agent.log on the PC says why")
 	}
 }
 

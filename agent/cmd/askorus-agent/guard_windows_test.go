@@ -455,3 +455,20 @@ func TestChangeLockDir(t *testing.T) {
 		t.Fatal("no LOCALAPPDATA")
 	}
 }
+
+// R-255 (security check after #89): Settings › Apps' uninstall started as
+// administrator changes nothing and says why, as serve and the click
+// install refuse.
+func TestUninstallUIRefusesAsAdministrator(t *testing.T) {
+	r := newUIRig(t)
+	was := uninstallElevated
+	t.Cleanup(func() { uninstallElevated = was })
+	uninstallElevated = func() bool { return true }
+	uninstallUICmd(r.dir)
+	if s := r.said(t); len(s) != 1 || s[0] != tray.SayUninstallRefused || !r.installed() {
+		t.Fatalf("said %v, installed %v", s, r.installed())
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, config.FileName)); err != nil {
+		t.Fatal("the settings went")
+	}
+}

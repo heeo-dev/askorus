@@ -127,12 +127,17 @@ func TestPostUpdate(t *testing.T) {
 		{ErrUpdateChanged, http.StatusConflict, CodeUpdateChanged},
 		{ErrUpdateRunning, http.StatusConflict, CodeUpdateRunning},
 		{errors.New("GitHub did not answer"), http.StatusBadGateway, CodeUpdateCheckFailed},
+		// R-256: words with the PC's paths stay on the PC.
+		{errors.New(`rename C:\Users\someone\AppData\Local\Programs\Askorus\askorus-agent.exe: denied`), http.StatusBadGateway, CodeUpdateCheckFailed},
 	}
 	for _, c := range cases {
 		u.err = c.err
 		w := e.doBody("POST", "/v1/update", `{"version":"0.5.1"}`)
 		if w.Code != c.status || errCode(t, w) != c.code {
 			t.Errorf("%v: %d %s", c.err, w.Code, w.Body)
+		}
+		if strings.Contains(w.Body.String(), "someone") || strings.Contains(w.Body.String(), "GitHub did not answer") {
+			t.Errorf("the phone got the error's own words: %s", w.Body)
 		}
 	}
 }

@@ -105,7 +105,10 @@ func (u *phoneUpdater) Status(ctx context.Context, device string) api.UpdateStat
 	st.Running = u.running
 	u.mu.Unlock()
 	if p, ok := update.ReadProgress(u.dir); ok {
-		st.Last = &api.UpdateLast{From: p.From, To: p.To, State: p.State, Reason: p.Reason, At: p.At, By: lastBy(p.By)}
+		// Not p.Reason: its words can carry the PC's paths (the user's
+		// folder). The phone gets the state; the words stay on the PC, in
+		// agent.log and askorus-agent update status (security check after #89).
+		st.Last = &api.UpdateLast{From: p.From, To: p.To, State: p.State, At: p.At, By: lastBy(p.By)}
 	}
 	if !st.On {
 		return st // off: GitHub is asked nothing

@@ -104,6 +104,16 @@ func TestPhoneUpdaterStatus(t *testing.T) {
 	if st := e.u.Status(context.Background(), e.phone); st.Last == nil || st.Last.State != "done" || st.Last.To != "0.5.0" {
 		t.Fatalf("last: %+v", st.Last)
 	}
+	// R-256: the record's words can carry the PC's paths; the phone gets
+	// the state only, the words stay in the record on the PC.
+	why := `rename C:\Users\someone\AppData\Local\Programs\Askorus\askorus-agent.exe: denied`
+	update.WriteProgress(e.dir, update.Progress{From: "0.5.0", To: "0.5.1", State: update.ProgressNotTaken, Reason: why, At: time.Now()})
+	if st := e.u.Status(context.Background(), e.phone); st.Last == nil || st.Last.State != update.ProgressNotTaken || st.Last.Reason != "" {
+		t.Fatalf("last: %+v", st.Last)
+	}
+	if p, _ := update.ReadProgress(e.dir); p.Reason != why {
+		t.Fatalf("the record lost its words: %+v", p)
+	}
 	// Off: GitHub is asked nothing, and nothing new is known.
 	e.run("off")
 	os.Remove(filepath.Join(e.dir, "update.json"))
