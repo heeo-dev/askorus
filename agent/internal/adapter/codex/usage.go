@@ -50,7 +50,7 @@ func (a *Adapter) Usage(ctx context.Context) []core.UsageGroup { return a.readUs
 
 // readUsage runs the server in an empty folder of its own.
 func (a *Adapter) readUsage(ctx context.Context) []core.UsageGroup {
-	if a.exeErr != nil {
+	if a.found.Err() != nil {
 		return nil
 	}
 	if st := a.cachedLogin(ctx); !st.signedIn {
@@ -63,7 +63,7 @@ func (a *Adapter) readUsage(ctx context.Context) []core.UsageGroup {
 	defer os.RemoveAll(dir)
 	ctx, cancel := context.WithTimeout(ctx, usageTimeout)
 	defer cancel()
-	res, err := proc.RunUntil(ctx, proc.Cmd{Exe: a.exe, Dir: dir, Args: usageArgs(), Stdin: usageLines}, usageAnswered)
+	res, err := proc.RunUntil(ctx, proc.Cmd{Exe: a.found.Exe(), Dir: dir, Args: usageArgs(), Stdin: usageLines}, usageAnswered)
 	if err != nil {
 		return nil
 	}

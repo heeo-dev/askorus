@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -60,8 +61,10 @@ type Options struct {
 
 // Adapter implements core.Adapter for Claude Code.
 type Adapter struct {
-	runner      *Runner // nil when claude was not found
-	runnerErr   error
+	// runner is claude, nil when it was not found; looked for again on
+	// Refind (#89 review). claudePath is the setting it is looked for by.
+	runner      atomic.Pointer[runnerFound]
+	claudePath  string
 	transcripts *Transcripts
 
 	// claude --version, kept versionTTL and read again in the background
@@ -129,22 +132,23 @@ func DefaultClaudeDir() (string, error) {
 // New builds the adapter. A missing claude executable is not an error: the
 // list still works from transcripts and /v1/info reports the problem.
 func New(opts Options) *Adapter {
-	r, err := NewRunner(opts.ClaudePath)
 	projects := filepath.Join(opts.ClaudeDir, "projects")
 	a := &Adapter{
-		runner:        r,
-		runnerErr:     err,
+		claudePath:    opts.ClaudePath,
 		transcripts:   NewTranscripts(projects),
 		defaultModel:  opts.DefaultModel,
 		defaultEffort: opts.DefaultEffort,
 		askTiers:      opts.AskTiers,
 	}
+	r, err := NewRunner(opts.ClaudePath)
+	a.runner.Store(&runnerFound{r, err})
 	a.srv = &servers{
 		exe: func() (string, error) {
-			if a.runner == nil {
+			r := a.run()
+			if r == nil {
 				return "", ErrNotFound
 			}
-			return a.runner.Path(), nil
+			return r.Path(), nil
 		},
 		start:   startPTY,
 		pointer: livePointer(projects),
@@ -164,7 +168,7 @@ func New(opts Options) *Adapter {
 // Folder servers (core.Server). See server.go.
 
 func (a *Adapter) StartServer(folder string, opts core.ServeOptions) error {
-	if a.runner == nil {
+	if a.run() == nil {
 		return core.Fail(core.ErrCodeAgentUnavailable, "claude was not found")
 	}
 	if !ptySupported() {
@@ -184,22 +188,47 @@ func (a *Adapter) OnServerState(f func(folder string, st core.ServeStatus)) { a.
 // Agent returns "claude".
 func (a *Adapter) Agent() string { return Name }
 
+// runnerFound is the lookup of claude: the runner, or why there is none.
+type runnerFound struct {
+	r   *Runner
+	err error
+}
+
+// run is claude's runner, nil when it was not found.
+func (a *Adapter) run() *Runner { return a.runner.Load().r }
+
+// runErr is why claude was not found.
+func (a *Adapter) runErr() error { return a.runner.Load().err }
+
+// Refind looks for claude again when it was not found, the same way New
+// did, and reports whether it is found now (core.Refinder). A claude
+// found once is kept: a run of one that went away fails on its own.
+func (a *Adapter) Refind() bool {
+	if a.run() != nil {
+		return false
+	}
+	r, err := NewRunner(a.claudePath)
+	a.runner.Store(&runnerFound{r, err})
+	return r != nil
+}
+
 // LoginCommand is claude's own sign-in, for the setup window's AI step
 // (#59): the exe found at start and `auth login`, nothing else.
 func (a *Adapter) LoginCommand() (string, []string, error) {
-	if a.runner == nil {
-		if a.runnerErr != nil {
-			return "", nil, a.runnerErr
+	f := a.runner.Load()
+	if f.r == nil {
+		if f.err != nil {
+			return "", nil, f.err
 		}
 		return "", nil, ErrNotFound
 	}
-	return a.runner.Path(), []string{"auth", "login"}, nil
+	return f.r.Path(), []string{"auth", "login"}, nil
 }
 
 // capabilities lists what works here; serve needs a pseudo console.
 func (a *Adapter) capabilities() []core.Capability {
 	caps := []core.Capability{core.CapList, core.CapPreview} // preview only reads transcripts
-	if a.runner != nil {
+	if a.run() != nil {
 		caps = append(caps, core.CapStart, core.CapResume, core.CapStop, core.CapRemove, core.CapOpenOfficial, core.CapAsk)
 		if ptySupported() {
 			caps = append(caps, core.CapServe)
@@ -211,7 +240,7 @@ func (a *Adapter) capabilities() []core.Capability {
 // Info reports the Claude Code version and what works.
 func (a *Adapter) Info(ctx context.Context) core.AdapterInfo {
 	info := core.AdapterInfo{Agent: Name, Capabilities: a.capabilities()}
-	if a.runner == nil {
+	if a.run() == nil {
 		info.Notices = append(info.Notices, NoticeNotFound)
 	} else if v, err := a.cachedVersion(ctx); err != nil {
 		info.Notices = append(info.Notices, NoticeVersionFailed)
@@ -245,10 +274,10 @@ type versionRead struct {
 func (a *Adapter) cachedVersion(ctx context.Context) (string, error) {
 	a.verOnce.Do(func() {
 		a.ver = &core.Kept[versionRead]{TTL: versionTTL, Read: func(ctx context.Context) versionRead {
-			if a.runner == nil {
+			if a.run() == nil {
 				return versionRead{err: ErrNotFound}
 			}
-			v, err := a.runner.Version(ctx)
+			v, err := a.run().Version(ctx)
 			return versionRead{v, err}
 		}}
 	})
@@ -296,7 +325,7 @@ func (a *Adapter) ListSessions(ctx context.Context) (core.ListResult, error) {
 
 // agents returns the process list, from the cache when it is recent enough.
 func (a *Adapter) agents(ctx context.Context) ([]agentEntry, bool) {
-	if a.runner == nil {
+	if a.run() == nil {
 		return nil, false
 	}
 	a.amu.Lock()
@@ -337,7 +366,7 @@ func (a *Adapter) fetchAgents(ctx context.Context) ([]agentEntry, bool) {
 	gen := a.agentsGen
 	a.amu.Unlock()
 	start := time.Now()
-	list, err := a.runner.Agents(ctx)
+	list, err := a.run().Agents(ctx)
 	a.amu.Lock()
 	defer a.amu.Unlock()
 	if err != nil {

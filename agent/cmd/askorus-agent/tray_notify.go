@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -19,28 +20,49 @@ import (
 // trayToldFile is the record of what the icon told.
 const trayToldFile = "tray-told.json"
 
-// loadTold reads the record; a missing or broken one is empty.
+// trayToldMax is the largest record read; a larger one (or a broken one)
+// is started again (#89 review). tray.SeenMax keys stay well under it.
+const trayToldMax = 256 << 10
+
+// loadTold reads the record; a missing, too large or broken one is empty.
 func loadTold(dir string) tray.Seen {
 	seen := tray.Seen{}
-	if b, err := os.ReadFile(filepath.Join(dir, trayToldFile)); err == nil {
-		_ = json.Unmarshal(b, &seen)
+	f, err := os.Open(filepath.Join(dir, trayToldFile))
+	if err != nil {
+		return seen
 	}
-	if seen == nil {
-		seen = tray.Seen{}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, trayToldMax+1))
+	if err != nil || len(b) > trayToldMax || json.Unmarshal(b, &seen) != nil || seen == nil {
+		return tray.Seen{}
 	}
 	return seen
 }
 
-func saveTold(dir string, seen tray.Seen) error {
-	b, err := json.MarshalIndent(seen, "", "  ")
+// saveTold writes next. Another agent (the one an update replaces, a
+// moment before it ends) may have written keys since base was read: those
+// are kept, so no told thing is told twice for it.
+func saveTold(dir string, base, next tray.Seen) error {
+	merged := tray.Seen{}
+	for k, at := range loadTold(dir) {
+		if _, ours := base[k]; !ours {
+			merged[k] = at
+		}
+	}
+	for k, at := range next {
+		merged[k] = at
+	}
+	b, err := json.MarshalIndent(merged.Capped(), "", "  ")
 	if err != nil {
 		return err
 	}
 	return config.WriteFileAtomic(filepath.Join(dir, trayToldFile), append(b, '\n'))
 }
 
-// due is what the icon tells now in s, each thing once.
-func (d *trayDeps) due(s tray.Snapshot) []tray.Notice {
+// due shows with show what the icon tells now in s, each thing once. A
+// balloon is put in the record only once show says it reached the icon:
+// one that did not is told the next time.
+func (d *trayDeps) due(s tray.Snapshot, show func(tray.Notice) bool) {
 	var w tray.Watch
 	if d.pairer != nil {
 		for _, q := range d.pairer.Pending() {
@@ -57,14 +79,24 @@ func (d *trayDeps) due(s tray.Snapshot) []tray.Notice {
 	if d.told == nil {
 		d.told = loadTold(d.dir)
 	}
-	ns, next := tray.Due(s, w, d.told)
-	if !next.Same(d.told) {
-		if err := saveTold(d.dir, next); err != nil && d.logger != nil {
-			d.logger.Warn("tray: the record of balloons was not written", "err", err.Error())
+	told, next := tray.Due(s, w, d.told)
+	for _, t := range told {
+		if !show(t.Notice) {
+			next.Unsend(t, d.told)
 		}
-		d.told = next
 	}
-	return ns
+	d.keep(next)
+}
+
+// keep makes next the record, on disk too when it changed.
+func (d *trayDeps) keep(next tray.Seen) {
+	if next.Same(d.told) {
+		return
+	}
+	if err := saveTold(d.dir, d.told, next); err != nil && d.logger != nil {
+		d.logger.Warn("tray: the record of balloons was not written", "err", err.Error())
+	}
+	d.told = next
 }
 
 // markTold puts key in the record: told already (the answer to Check for
@@ -83,8 +115,5 @@ func (d *trayDeps) markTold(key string, s tray.Snapshot) {
 		next[k] = v
 	}
 	next[key] = s.Now
-	if err := saveTold(d.dir, next); err != nil && d.logger != nil {
-		d.logger.Warn("tray: the record of balloons was not written", "err", err.Error())
-	}
-	d.told = next
+	d.keep(next)
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/heeo-dev/askorus/agent/internal/core"
 	"github.com/heeo-dev/askorus/agent/internal/devices"
 	"github.com/heeo-dev/askorus/agent/internal/pairing"
+	"github.com/heeo-dev/askorus/agent/internal/proc"
 	"github.com/heeo-dev/askorus/agent/internal/tray"
 	"github.com/heeo-dev/askorus/agent/internal/tsnode"
 	"github.com/heeo-dev/askorus/agent/internal/update"
@@ -100,6 +101,7 @@ var trayAIEvery = time.Minute
 // seconds (the CLIs' own status commands), so the snapshot never waits.
 func (d *trayDeps) watchAIs(ctx context.Context) {
 	for {
+		d.refind()
 		var ais []tray.AI
 		for _, a := range d.adapters {
 			c, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -117,6 +119,22 @@ func (d *trayDeps) watchAIs(ctx context.Context) {
 			return
 		case <-time.After(trayAIEvery):
 		case <-d.again:
+		}
+	}
+}
+
+// refind has the adapters look again for an AI not found before, with
+// the PATH an installer may have changed meanwhile (#89 review): the asks
+// use the same adapters, so they find it too.
+func (d *trayDeps) refind() {
+	// A test agent keeps the PATH its test gave it: the PC's own would
+	// find the real AIs.
+	if os.Getenv(noNodeEnv) != "1" {
+		proc.RefreshPath()
+	}
+	for _, a := range d.adapters {
+		if r, ok := a.(core.Refinder); ok && r.Refind() && d.logger != nil {
+			d.logger.Info("tray: an AI's program is found again", "agent", a.Agent())
 		}
 	}
 }
@@ -210,6 +228,8 @@ type trayWork struct {
 	start     func(version string) error
 	// aiLogin starts an AI's own sign-in in a window of its own.
 	aiLogin func(id string) error
+	// readAIs has the AIs looked for and read again now.
+	readAIs func()
 	// told marks a balloon told already (tray.NewerKey).
 	told func(key string)
 	quit func()
@@ -241,6 +261,7 @@ func (d *trayDeps) actions() trayWork {
 		check:   func(ctx context.Context) (update.Found, error) { return d.updater.checker.Check(ctx, true) },
 		start:   func(v string) error { return d.updater.StartFromPC(v, d.work) },
 		aiLogin: d.aiLogin,
+		readAIs: d.readAIsSoon,
 		told:    func(key string) { d.markTold(key, tray.Snapshot{Now: time.Now()}) },
 		quit:    d.quit,
 	}
@@ -341,6 +362,10 @@ func (w trayWork) act(h *trayHost, r tray.Request) {
 			// Open already, or signed in meanwhile: the window shows it.
 		default:
 			h.note(tray.NoteAILoginFailed, "")
+		}
+	case tray.DoAIRead:
+		if w.readAIs != nil {
+			w.readAIs()
 		}
 	case tray.DoQuit:
 		w.quit()

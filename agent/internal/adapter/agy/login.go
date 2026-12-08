@@ -121,12 +121,12 @@ func readUsage(res proc.Result) loginState {
 }
 
 func (a *Adapter) runUsageCheck(ctx context.Context) loginState {
-	if a.exeErr != nil {
+	if a.found.Err() != nil {
 		return loginState{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, usageTimeout)
 	defer cancel()
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: filepath.Dir(a.exe), Args: usageArgs()})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: a.found.Exe(), Dir: filepath.Dir(a.found.Exe()), Args: usageArgs()})
 	if err != nil {
 		return loginState{}
 	}

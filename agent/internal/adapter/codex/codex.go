@@ -105,9 +105,9 @@ type Options struct {
 // Adapter implements core.Adapter, core.Asker, core.Judger and
 // core.Synthesizer for Codex CLI.
 type Adapter struct {
-	exe    string
-	exeErr error
-	tiers  map[string]core.AskModel
+	// found is the program, looked for again on Refind (#89 review).
+	found *proc.Found
+	tiers map[string]core.AskModel
 
 	mu      sync.Mutex
 	version string
@@ -149,7 +149,7 @@ type Adapter struct {
 // New finds codex. A missing codex is not an error: /v1/info reports it.
 func New(o Options) *Adapter {
 	a := &Adapter{tiers: o.Tiers, schemaDir: o.SchemaDir, home: o.Home}
-	a.exe, a.exeErr = findExe(o.Path)
+	a.found = proc.NewFound(func() (string, error) { return findExe(o.Path) })
 	a.usage = &core.UsageCache{TTL: usageTTL, Read: a.readUsage}
 	a.follow = &core.Follower{Lines: lines}
 	if o.Follow {
@@ -203,22 +203,27 @@ func vendorArch() string {
 // Agent returns "codex".
 func (a *Adapter) Agent() string { return Name }
 
+// Refind looks for the program again when it was not found or is gone,
+// and reports whether that changed anything (core.Refinder).
+func (a *Adapter) Refind() bool { return a.found.Again() }
+
 // LoginCommand is codex's own sign-in, for the setup window's AI step
 // (#59): the real codex.exe and `login`, nothing else.
 func (a *Adapter) LoginCommand() (string, []string, error) {
-	if a.exeErr != nil {
-		return "", nil, a.exeErr
+	exe, err := a.found.Get()
+	if err != nil {
+		return "", nil, err
 	}
-	return a.exe, []string{"login"}, nil
+	return exe, []string{"login"}, nil
 }
 
 // Info reports the version; asking is the only capability for now.
 func (a *Adapter) Info(ctx context.Context) core.AdapterInfo {
 	info := core.AdapterInfo{Agent: Name, Capabilities: []core.Capability{}}
 	switch {
-	case errors.Is(a.exeErr, proc.ErrScript):
+	case errors.Is(a.found.Err(), proc.ErrScript):
 		info.Notices = append(info.Notices, NoticeScriptOnly)
-	case a.exeErr != nil:
+	case a.found.Err() != nil:
 		info.Notices = append(info.Notices, NoticeNotFound)
 	default:
 		if v, err := a.cachedVersion(ctx); err != nil {
@@ -249,7 +254,7 @@ func (a *Adapter) cachedVersion(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	a.version, a.verErr = "", nil
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: filepath.Dir(a.exe), Args: []string{"--version"}})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: a.found.Exe(), Dir: filepath.Dir(a.found.Exe()), Args: []string{"--version"}})
 	switch v := versionRe.Find(res.Stdout); {
 	case err != nil:
 		a.verErr = err
@@ -428,7 +433,7 @@ func (a *Adapter) ImageModels() core.ImageInfo { return core.ImageInfo{All: true
 
 // Ask answers one question with codex exec (core.Asker).
 func (a *Adapter) Ask(ctx context.Context, req core.AskRequest) (core.AskResult, error) {
-	if a.exeErr != nil {
+	if a.found.Err() != nil {
 		return core.AskResult{}, core.Fail(core.ErrCodeAgentUnavailable, "codex was not found")
 	}
 	tier, ok := a.AskTiers()[req.Tier]
@@ -481,7 +486,7 @@ func (a *Adapter) ask(ctx context.Context, req core.AskRequest, model, effort st
 	if err := checkArgs(args); err != nil {
 		return core.AskResult{}, err
 	}
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: req.Folder, Args: args, Stdin: req.Prompt})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: a.found.Exe(), Dir: req.Folder, Args: args, Stdin: req.Prompt})
 	switch {
 	case errors.Is(err, proc.ErrTimeout):
 		return core.AskResult{}, core.Fail(core.ErrCodeAskTimeout, "")

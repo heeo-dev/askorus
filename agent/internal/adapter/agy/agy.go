@@ -123,9 +123,9 @@ type Options struct {
 
 // Adapter implements core.Adapter and core.Asker for Antigravity CLI.
 type Adapter struct {
-	exe    string
-	exeErr error
-	tiers  map[string]core.AskModel
+	// found is the program, looked for again on Refind (#89 review).
+	found *proc.Found
+	tiers map[string]core.AskModel
 
 	mu      sync.Mutex
 	version string
@@ -179,7 +179,7 @@ func New(o Options) *Adapter {
 			a.configDir = filepath.Join(home, ".gemini", "config")
 		}
 	}
-	a.exe, a.exeErr = findExe(o.Path)
+	a.found = proc.NewFound(func() (string, error) { return findExe(o.Path) })
 	a.follow = &core.Follower{Lines: lines}
 	if o.Follow {
 		a.follow.List = a.listModels
@@ -213,11 +213,15 @@ func findExe(override string) (string, error) {
 // Agent returns "agy".
 func (a *Adapter) Agent() string { return Name }
 
+// Refind looks for the program again when it was not found or is gone,
+// and reports whether that changed anything (core.Refinder).
+func (a *Adapter) Refind() bool { return a.found.Again() }
+
 // Info reports the version; asking is the only capability for now.
 func (a *Adapter) Info(ctx context.Context) core.AdapterInfo {
 	info := core.AdapterInfo{Agent: Name, Capabilities: []core.Capability{}}
 	switch {
-	case a.exeErr != nil:
+	case a.found.Err() != nil:
 		info.Notices = append(info.Notices, NoticeNotFound)
 	default:
 		if v, err := a.cachedVersion(ctx); err != nil {
@@ -242,7 +246,7 @@ func (a *Adapter) cachedVersion(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	a.version, a.verErr = "", nil
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: filepath.Dir(a.exe), Args: []string{"--version"}})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: a.found.Exe(), Dir: filepath.Dir(a.found.Exe()), Args: []string{"--version"}})
 	switch v := versionRe.Find(res.Stdout); {
 	case err != nil:
 		a.verErr = err

@@ -89,7 +89,7 @@ func checkSynthArgs(args []string) error {
 // error once claude ran; Output is set only without an error, and Cleanup
 // is always empty (claude keeps no conversation).
 func (a *Adapter) Synthesize(ctx context.Context, req core.SynthRequest) (core.SynthResult, error) {
-	if a.runner == nil {
+	if a.run() == nil {
 		return core.SynthResult{}, core.Fail(core.ErrCodeAgentUnavailable, "claude was not found")
 	}
 	if strings.TrimSpace(req.Prompt) == "" {
@@ -122,7 +122,7 @@ func (a *Adapter) Synthesize(ctx context.Context, req core.SynthRequest) (core.S
 	}
 	ctx, cancel := context.WithTimeout(ctx, synthTimeout)
 	defer cancel()
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.runner.Path(), Dir: req.Folder, Args: args, Stdin: stdin})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: a.run().Path(), Dir: req.Folder, Args: args, Stdin: stdin})
 	r := core.SynthResult{Model: model}
 	switch {
 	case errors.Is(err, proc.ErrTimeout), err != nil && ctx.Err() != nil:

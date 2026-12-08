@@ -78,6 +78,7 @@ const (
 	DoUpdateCheck     = "update-check"     // ask GitHub now (decision A)
 	DoUpdateStart     = "update-start"     // Arg: the version the icon showed (decision B)
 	DoAILogin         = "ai-login"         // Arg: one of AIIDs; its sign-in in a window of its own (decision N)
+	DoAIRead          = "ai-read"          // the setup window is shown: look for the AIs and read them now
 	DoQuit            = "quit"             // stop the agent (decision K)
 )
 
@@ -96,7 +97,7 @@ var ErrBadRequest = errors.New("not a request the agent takes")
 func (r Request) Check() error {
 	bad := func(why string) error { return fmt.Errorf("%w: %s %q: %s", ErrBadRequest, r.Do, r.Arg, why) }
 	switch r.Do {
-	case DoTailscaleLogin, DoTailscaleLogout, DoUpdateCheck, DoQuit:
+	case DoTailscaleLogin, DoTailscaleLogout, DoUpdateCheck, DoAIRead, DoQuit:
 		if r.Arg != "" {
 			return bad("takes nothing")
 		}

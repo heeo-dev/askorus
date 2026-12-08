@@ -15,6 +15,7 @@ type words struct {
 	started                                                        string
 	keyEnds, aiEnds, aiSignedOut, pairAsks, updated, rolledBack    string
 	installCopied, aiLoginFailed                                   string
+	copiedClaude, copiedCodex                                      string
 }
 
 var wordsBy = map[string]words{
@@ -47,6 +48,8 @@ var wordsBy = map[string]words{
 		updated:              "Askorus 에이전트를 %s 버전으로 업데이트했습니다.",
 		rolledBack:           "%s 버전이 켜지지 않아 이전 버전으로 되돌렸습니다.",
 		installCopied:        "설치 명령을 복사했습니다. PowerShell에 붙여 넣어 실행하세요.",
+		copiedClaude:         "Claude Code 설치 명령을 복사했습니다(출처: Anthropic의 공식 Claude Code 설치 안내). 인터넷에서 받은 스크립트를 바로 실행하는 명령입니다. PowerShell에 붙여 넣어 실행하세요.",
+		copiedCodex:          "Codex 설치 명령을 복사했습니다(출처: OpenAI의 공식 Codex 저장소 안내). 인터넷에서 받은 스크립트를 PowerShell 실행 정책을 우회해 바로 실행하는 명령입니다. PowerShell에 붙여 넣어 실행하세요.",
 		aiLoginFailed:        "로그인 창을 열지 못했습니다. 터미널에서 askorus-agent check로 확인하세요.",
 	},
 	LangEn: {
@@ -78,6 +81,8 @@ var wordsBy = map[string]words{
 		updated:              "The Askorus agent was updated to %s.",
 		rolledBack:           "Version %s did not come up, so the agent went back to the version before.",
 		installCopied:        "The install command was copied. Paste it into PowerShell and run it.",
+		copiedClaude:         "The Claude Code install command was copied (from Anthropic's official Claude Code setup page). It runs a script downloaded from the internet. Paste it into PowerShell and run it.",
+		copiedCodex:          "The Codex install command was copied (from OpenAI's official Codex repository). It runs a script downloaded from the internet, bypassing PowerShell's execution policy. Paste it into PowerShell and run it.",
 		aiLoginFailed:        "The sign-in window did not open. See askorus-agent check in a terminal.",
 	},
 }
@@ -186,8 +191,15 @@ func Note(lang, kind, arg string) Notice {
 		text = fmt.Sprintf(w.updated, arg)
 	case NoteRolledBack:
 		text = fmt.Sprintf(w.rolledBack, arg)
-	case NoteInstallCopied:
-		text = w.installCopied
+	case NoteInstallCopied: // arg: the AI's id; where the command is from and what it does
+		switch arg {
+		case "claude":
+			text = w.copiedClaude
+		case "codex":
+			text = w.copiedCodex
+		default:
+			text = w.installCopied
+		}
 	case NoteAILoginFailed:
 		text = w.aiLoginFailed
 	default:

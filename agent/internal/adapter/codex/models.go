@@ -91,12 +91,12 @@ func parseModels(out []byte) []core.ListedModel {
 
 // listModels runs the list in codex's own folder.
 func (a *Adapter) listModels(ctx context.Context) ([]core.ListedModel, error) {
-	if a.exeErr != nil {
-		return nil, a.exeErr
+	if a.found.Err() != nil {
+		return nil, a.found.Err()
 	}
 	ctx, cancel := context.WithTimeout(ctx, modelsTimeout)
 	defer cancel()
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: filepath.Dir(a.exe), Args: modelsArgs})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: a.found.Exe(), Dir: filepath.Dir(a.found.Exe()), Args: modelsArgs})
 	if err != nil || res.ExitCode != 0 {
 		return nil, err
 	}

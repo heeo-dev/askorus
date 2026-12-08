@@ -122,7 +122,7 @@ func TestUsageFromAppServer(t *testing.T) {
 	// Not signed in: the server is not asked.
 	t.Setenv(fakecli.EnvUsage, "")
 	t.Setenv(fakecli.EnvSignIn, "codex=out")
-	b := New(Options{Path: a.exe, SchemaDir: t.TempDir()})
+	b := New(Options{Path: a.found.Exe(), SchemaDir: t.TempDir()})
 	if g := b.readUsage(context.Background()); g != nil {
 		t.Errorf("signed out = %+v", g)
 	}

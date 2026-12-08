@@ -155,7 +155,7 @@ func (a *Adapter) Synthesize(ctx context.Context, req core.SynthRequest) (core.S
 }
 
 func (a *Adapter) synthesize(ctx context.Context, req core.SynthRequest) (core.SynthResult, error) {
-	if a.exeErr != nil {
+	if a.found.Err() != nil {
 		return core.SynthResult{}, core.Fail(core.ErrCodeAgentUnavailable, "codex was not found")
 	}
 	if strings.TrimSpace(req.Prompt) == "" {
@@ -195,7 +195,7 @@ func (a *Adapter) synthesize(ctx context.Context, req core.SynthRequest) (core.S
 	}
 	ctx, cancel := context.WithTimeout(ctx, synthTimeout)
 	defer cancel()
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: req.Folder, Args: args, Stdin: req.Prompt})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: a.found.Exe(), Dir: req.Folder, Args: args, Stdin: req.Prompt})
 	r := core.SynthResult{Model: model}
 	switch {
 	case errors.Is(err, proc.ErrTimeout), err != nil && ctx.Err() != nil:

@@ -445,12 +445,12 @@ func (ic *Icon) chooseFrom(owner uintptr, it tray.Item) {
 		if cmd == "" || CopyText == nil {
 			return
 		}
-		kind := tray.NoteInstallCopied
+		n := tray.Note(ic.snap.Lang, tray.NoteInstallCopied, it.Arg)
 		if err := CopyText(cmd); err != nil {
 			ic.logf("tray: the install command was not copied: %v", err)
-			kind = tray.NoteFailed
+			n = tray.Note(ic.snap.Lang, tray.NoteFailed, "")
 		}
-		ic.balloon(tray.Note(ic.snap.Lang, kind, ""))
+		ic.balloon(n)
 		return
 	}
 	if it.Request == nil {

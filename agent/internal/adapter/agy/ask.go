@@ -193,7 +193,7 @@ func (a *Adapter) askFolder(folder string) (string, error) {
 
 // Ask answers one question (core.Asker).
 func (a *Adapter) Ask(ctx context.Context, req core.AskRequest) (core.AskResult, error) {
-	if a.exeErr != nil {
+	if a.found.Err() != nil {
 		return core.AskResult{}, core.Fail(core.ErrCodeAgentUnavailable, "agy was not found")
 	}
 	tier, ok := a.AskTiers()[req.Tier]
@@ -294,7 +294,7 @@ func (a *Adapter) ask(ctx context.Context, req core.AskRequest, model, effort st
 	if err := checkArgs(args); err != nil {
 		return core.AskResult{}, core.Fail(core.ErrCodeBadModel, m)
 	}
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: dir, Args: args, Stdin: stdinMessage(prompt)})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: a.found.Exe(), Dir: dir, Args: args, Stdin: stdinMessage(prompt)})
 	switch {
 	case errors.Is(err, proc.ErrTimeout):
 		// The output so far says whether agy was waiting to try again (its

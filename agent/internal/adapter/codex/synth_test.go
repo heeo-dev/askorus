@@ -140,17 +140,17 @@ func TestSynthSchemaFile(t *testing.T) {
 		t.Error("the tampered file was rewritten or codex ran")
 	}
 	// A new process writes over it once.
-	b := New(Options{Path: a.exe, SchemaDir: schemaDir})
+	b := New(Options{Path: a.found.Exe(), SchemaDir: schemaDir})
 	if _, err := b.Synthesize(context.Background(), core.SynthRequest{Folder: folder, Prompt: sp, Model: "gpt-6-luna"}); err != nil || synthWrites(b) != 1 {
 		t.Errorf("new process: %v, writes %d", err, synthWrites(b))
 	}
 	// A new process that finds the right bytes does not write at all.
-	c := New(Options{Path: a.exe, SchemaDir: schemaDir})
+	c := New(Options{Path: a.found.Exe(), SchemaDir: schemaDir})
 	if _, err := c.Synthesize(context.Background(), core.SynthRequest{Folder: folder, Prompt: sp, Model: "gpt-6-luna"}); err != nil || synthWrites(c) != 0 {
 		t.Errorf("right file: %v, writes %d", err, synthWrites(c))
 	}
 	// No agent folder: internal, nothing runs.
-	d := New(Options{Path: a.exe, SchemaDir: schemaDir})
+	d := New(Options{Path: a.found.Exe(), SchemaDir: schemaDir})
 	d.schemaDir = ""
 	n = len(fakecli.Calls(t))
 	if _, err := d.Synthesize(context.Background(), core.SynthRequest{Folder: folder, Prompt: sp, Model: "gpt-6-luna"}); core.ErrorCode(err) != core.ErrCodeInternal || len(fakecli.Calls(t)) != n {

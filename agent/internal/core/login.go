@@ -9,3 +9,10 @@ package core
 type LoginStarter interface {
 	LoginCommand() (exe string, args []string, err error)
 }
+
+// Refinder is an adapter that looks for its AI's program again: one
+// installed while the agent runs is found without a restart (#89 review).
+// Refind reports whether what it found changed.
+type Refinder interface {
+	Refind() bool
+}

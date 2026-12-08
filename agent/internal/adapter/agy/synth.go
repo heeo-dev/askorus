@@ -149,7 +149,7 @@ func (a *Adapter) Synthesize(ctx context.Context, req core.SynthRequest) (core.S
 }
 
 func (a *Adapter) synthesize(ctx context.Context, req core.SynthRequest) (core.SynthResult, error) {
-	if a.exeErr != nil {
+	if a.found.Err() != nil {
 		return core.SynthResult{}, core.Fail(core.ErrCodeAgentUnavailable, "agy was not found")
 	}
 	if strings.TrimSpace(req.Prompt) == "" {
@@ -203,7 +203,7 @@ func (a *Adapter) synthesize(ctx context.Context, req core.SynthRequest) (core.S
 	}
 	ctx, cancel := context.WithTimeout(ctx, synthTimeout)
 	defer cancel()
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: dir, Args: args, Stdin: stdinMessage(prompt)})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: a.found.Exe(), Dir: dir, Args: args, Stdin: stdinMessage(prompt)})
 	r := core.SynthResult{Model: m}
 	switch {
 	case errors.Is(err, proc.ErrTimeout), err != nil && ctx.Err() != nil:

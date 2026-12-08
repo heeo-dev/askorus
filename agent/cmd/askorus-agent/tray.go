@@ -96,8 +96,9 @@ type trayHost struct {
 	// act carries out a checked request; it may take a while (it runs on
 	// its own goroutine) and tells the person through the host.
 	act func(h *trayHost, r tray.Request)
-	// due is what the icon tells by itself now, each thing once (nil: nothing).
-	due  func(s tray.Snapshot) []tray.Notice
+	// due shows with show what the icon tells by itself now, each thing
+	// once (nil: nothing); show says whether it reached the icon.
+	due  func(s tray.Snapshot, show func(tray.Notice) bool)
 	now  func() time.Time
 	kick chan struct{}
 	out  chan tray.ToIcon
@@ -110,6 +111,7 @@ type trayHost struct {
 	mu        sync.Mutex
 	busy      map[string]bool // requests being carried out, by Do
 	lastCheck time.Time       // when the last update-check was taken
+	lastRead  time.Time       // when the last ai-read was taken
 }
 
 func newTrayHost(dir string, logger *slog.Logger) *trayHost {
@@ -174,11 +176,10 @@ func (h *trayHost) run(ctx context.Context) {
 			if h.due == nil || child == nil {
 				return
 			}
-			for _, n := range h.due(s) {
-				if b, err := tray.EncodeToIcon(tray.ToIcon{Type: tray.TypeNotify, Notice: noticePtr(n)}); err == nil {
-					_ = child.Send(b)
-				}
-			}
+			h.due(s, func(n tray.Notice) bool {
+				b, err := tray.EncodeToIcon(tray.ToIcon{Type: tray.TypeNotify, Notice: noticePtr(n)})
+				return err == nil && child.Send(b) == nil
+			})
 		}()
 		key := s
 		key.Now = time.Time{}
@@ -311,6 +312,9 @@ func (h *trayHost) waitUpTo(d time.Duration) bool {
 // each asks GitHub now (R-207).
 var trayCheckGap = 10 * time.Second
 
+// trayReadGap is the least time between two ai-reads from the icon.
+var trayReadGap = 3 * time.Second
+
 // take says why r is not carried out now ("" when it is): one request of a
 // kind at a time, so a broken icon cannot start the same work over and over
 // and Start at sign-in on and off never race (R-207).
@@ -319,6 +323,14 @@ func (h *trayHost) take(r tray.Request) string {
 	defer h.mu.Unlock()
 	if h.busy[r.Do] {
 		return "the same request is under way"
+	}
+	if r.Do == tray.DoAIRead {
+		// The setup window shown again and again reads the AIs once a while.
+		now := h.now()
+		if !h.lastRead.IsZero() && now.Sub(h.lastRead) >= 0 && now.Sub(h.lastRead) < trayReadGap {
+			return "read a moment ago"
+		}
+		h.lastRead = now
 	}
 	if r.Do == tray.DoUpdateCheck {
 		now := h.now()

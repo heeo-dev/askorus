@@ -105,7 +105,7 @@ func brainFolder(dir string) string {
 // out (core.PictureMaker); LimitedUntil while its picture limit is known
 // to be reached.
 func (a *Adapter) Makes() *core.MakesInfo {
-	if a.exeErr != nil || a.brainDir == "" {
+	if a.found.Err() != nil || a.brainDir == "" {
 		return nil
 	}
 	a.loginMu.Lock()

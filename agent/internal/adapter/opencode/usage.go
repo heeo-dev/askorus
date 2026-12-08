@@ -35,13 +35,13 @@ var usageArgs = []string{"api", "--standalone", "experimental.usage.limits"}
 func (a *Adapter) Usage(ctx context.Context) []core.UsageGroup { return a.readUsage(ctx) }
 
 func (a *Adapter) readUsage(ctx context.Context) []core.UsageGroup {
-	if a.exeErr != nil {
+	if a.found.Err() != nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, usageTimeout)
 	defer cancel()
-	dir := filepath.Dir(a.exe)
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: dir, Args: usageArgs, Env: map[string]string{"PWD": dir}})
+	dir := filepath.Dir(a.found.Exe())
+	res, err := proc.Run(ctx, proc.Cmd{Exe: a.found.Exe(), Dir: dir, Args: usageArgs, Env: map[string]string{"PWD": dir}})
 	if err != nil || res.ExitCode != 0 {
 		return nil
 	}

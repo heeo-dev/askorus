@@ -295,7 +295,7 @@ type askOutput struct {
 
 // Ask answers one question with claude -p (core.Asker).
 func (a *Adapter) Ask(ctx context.Context, req core.AskRequest) (core.AskResult, error) {
-	if a.runner == nil {
+	if a.run() == nil {
 		return core.AskResult{}, core.Fail(core.ErrCodeAgentUnavailable, "claude was not found")
 	}
 	tier, ok := a.AskTiers()[req.Tier]
@@ -338,7 +338,7 @@ func (a *Adapter) Ask(ctx context.Context, req core.AskRequest) (core.AskResult,
 			return core.AskResult{}, core.Fail(core.ErrCodeBusy, "")
 		}
 	}
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.runner.Path(), Dir: req.Folder, Args: args, Stdin: stdin})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: a.run().Path(), Dir: req.Folder, Args: args, Stdin: stdin})
 	switch {
 	case errors.Is(err, proc.ErrTimeout):
 		// The conversation stays, so a follow-up carries on from what claude

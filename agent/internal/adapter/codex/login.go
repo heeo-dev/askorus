@@ -49,12 +49,12 @@ func readLoginStatus(res proc.Result) loginState {
 }
 
 func (a *Adapter) runLoginCheck(ctx context.Context) loginState {
-	if a.exeErr != nil {
+	if a.found.Err() != nil {
 		return loginState{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: filepath.Dir(a.exe), Args: []string{"login", "status"}})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: a.found.Exe(), Dir: filepath.Dir(a.found.Exe()), Args: []string{"login", "status"}})
 	if err != nil {
 		return loginState{}
 	}

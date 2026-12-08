@@ -2,6 +2,7 @@ package tray
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +21,7 @@ func dueTexts(s Snapshot, w Watch, seen Seen) ([]string, Seen) {
 	ns, next := Due(s, w, seen)
 	var out []string
 	for _, n := range ns {
-		out = append(out, n.Text)
+		out = append(out, n.Notice.Text)
 	}
 	return out, next
 }
@@ -220,5 +221,39 @@ func TestDueForgets(t *testing.T) {
 	}
 	if _, ok := seen["pair:old"]; !ok {
 		t.Error("Due changed the record it was given")
+	}
+}
+
+// A balloon that did not reach the icon is told the next time (Unsend),
+// the AI's flag with it; the record stays at SeenMax keys, the newest.
+func TestDueUnsendAndCap(t *testing.T) {
+	s := notifySnap()
+	s.AIs = []AI{{ID: "claude", State: AIReady}}
+	_, seen := Due(s, Watch{}, nil)
+	s.AIs[0].State = AISignedOut
+	told, next := Due(s, Watch{}, seen)
+	if len(told) != 1 {
+		t.Fatalf("told %+v", told)
+	}
+	next.Unsend(told[0], seen)
+	if again, _ := Due(s, Watch{}, next); len(again) != 1 || again[0].Notice != told[0].Notice {
+		t.Fatalf("not told again: %+v", again)
+	}
+	big := Seen{"ai-ready:codex": notifyNow.Add(-time.Hour)}
+	for i := range SeenMax + 50 {
+		big["pair:"+strconv.Itoa(i)] = notifyNow.Add(time.Duration(i-SeenMax-50) * time.Minute)
+	}
+	_, capped := Due(notifySnap(), Watch{}, big)
+	if len(capped) != SeenMax {
+		t.Fatalf("%d keys", len(capped))
+	}
+	if _, ok := capped["ai-ready:codex"]; !ok {
+		t.Error("the AI flag was dropped")
+	}
+	if _, ok := capped["pair:0"]; ok {
+		t.Error("the oldest key was kept")
+	}
+	if _, ok := capped["pair:"+strconv.Itoa(SeenMax+49)]; !ok {
+		t.Error("the newest key was dropped")
 	}
 }

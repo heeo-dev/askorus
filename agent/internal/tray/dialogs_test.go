@@ -115,3 +115,36 @@ func TestLoginURLOK(t *testing.T) {
 		t.Error("decoded a link to another site")
 	}
 }
+
+// R-245: the balloon after Copy install command says where the command is
+// from and what it does, whole (not cut to the balloon); the Codex one
+// that it bypasses PowerShell's execution policy (#89 review).
+func TestNoteInstallCopied(t *testing.T) {
+	for _, c := range []struct {
+		lang, id string
+		want     []string
+	}{
+		{LangKo, "codex", []string{"공식 Codex 저장소", "실행 정책을 우회", "인터넷에서 받은 스크립트"}},
+		{LangEn, "codex", []string{"official Codex repository", "bypassing PowerShell's execution policy", "downloaded from the internet"}},
+		{LangKo, "claude", []string{"공식 Claude Code 설치 안내", "인터넷에서 받은 스크립트"}},
+		{LangEn, "claude", []string{"official Claude Code setup page", "downloaded from the internet"}},
+	} {
+		w := wordsFor(c.lang)
+		full := map[string]string{"claude": w.copiedClaude, "codex": w.copiedCodex}[c.id]
+		n := Note(c.lang, NoteInstallCopied, c.id)
+		if n.Text != full || len(utf16.Encode([]rune(full))) > NoticeTextMax {
+			t.Errorf("%s %s: cut: %q", c.lang, c.id, n.Text)
+		}
+		for _, s := range c.want {
+			if !strings.Contains(n.Text, s) {
+				t.Errorf("%s %s: no %q in %q", c.lang, c.id, s, n.Text)
+			}
+		}
+		if InstallCommand(c.id) == "" {
+			t.Errorf("%s has no command to copy", c.id)
+		}
+	}
+	if !strings.Contains(InstallCommand("codex"), "ExecutionPolicy ByPass") {
+		t.Error("the Codex command changed: say what it does")
+	}
+}

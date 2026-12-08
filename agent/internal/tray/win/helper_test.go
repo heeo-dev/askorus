@@ -109,15 +109,23 @@ func TestRealHelper(t *testing.T) {
 			asked <- string(b)
 		}
 	}()
+	reads := 0
 	request := func(want string) {
 		t.Helper()
-		select {
-		case got := <-asked:
-			if !strings.Contains(got, want) {
-				t.Fatalf("asked %s, want %s", got, want)
+		for {
+			select {
+			case got := <-asked:
+				if strings.Contains(got, `"do":"ai-read"`) {
+					reads++ // the window shown: the agent reads the AIs (#89 review)
+					continue
+				}
+				if !strings.Contains(got, want) {
+					t.Fatalf("asked %s, want %s", got, want)
+				}
+				return
+			case <-time.After(5 * time.Second):
+				t.Fatalf("no request, want %s", want)
 			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("no request, want %s", want)
 		}
 	}
 	send := func(m tray.ToIcon) {
@@ -188,6 +196,9 @@ func TestRealHelper(t *testing.T) {
 	waitFor("Tab did not reach the AI's button", func() bool { return focusOf(h) != tsButton && focusName(h) == "step:tailscale:button" })
 	key(h, vkReturn)
 	request(`"do":"ai-login","arg":"claude"`)
+	if reads == 0 {
+		t.Error("the window shown did not ask the agent to read the AIs")
+	}
 	// Many phones: eight are listed with a line for the rest, and the
 	// window stays on the screen's work area.
 	for i := range 30 {
