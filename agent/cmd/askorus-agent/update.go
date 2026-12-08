@@ -27,8 +27,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/heeo-dev/askorus/agent/internal/config"
@@ -48,8 +50,17 @@ var (
 	updateHome   = os.UserHomeDir
 	updateLaunch = startDetached
 	updatePID    = processRunning
-	updateUp     = func(port int) bool { return agentRunning(port) }
-	updateStop   = signalStop
+	// updateShellSync writes the shortcut and the entry after an update
+	// (Windows); tests count it.
+	updateShellSync = shellSyncHeld
+	// updateShellBack removes them when an update went back to a version
+	// before shellMinVersion (Windows); tests count it.
+	updateShellBack = shellAfterRollback
+	// updateTransfer hands an update lock to the new program; tests make
+	// it fail.
+	updateTransfer = update.TransferLock
+	updateUp       = func(port int) bool { return agentRunning(port) }
+	updateStop     = signalStop
 
 	updateLeave       = leaveService // out of the agent's service (R-177)
 	updateInService   = inService
@@ -64,6 +75,7 @@ var (
 	updateReady = func(dir string, pid int) bool { return readPID(dir) == pid }
 
 	updateWaitOld   = 60 * time.Second // for the old agent to end
+	updateWaitLock  = 3 * time.Second  // for an update lock another change holds a moment, or the old agent hands over
 	updateWaitNew   = 60 * time.Second // for the new one to come up (part 27)
 	updateSettle    = 5 * time.Second  // and stay up
 	updateHandshake = 15 * time.Second // for the new program to say it takes over (R-135)
@@ -251,7 +263,14 @@ func updateNowCmd(dir string, cfg config.Config, out io.Writer) error {
 // (update.Progress.By); the records it writes carry it, and update-finish
 // takes it from there.
 func handOver(dir string, cfg config.Config, exe string, f update.Found, oldPID int, start bool, by string) error {
-	unlock, err := update.Lock(dir, os.Getpid(), updatePID)
+	// The installed agent's locks are the install's, which a self-install,
+	// an uninstall and shell-sync take too, and its agent folder's (#88
+	// review).
+	locks, err := changeLocks(dir)
+	if err != nil {
+		return err
+	}
+	unlock, err := lockAll(locks...)
 	if errors.Is(err, update.ErrBusy) {
 		return fail("another update of this agent is under way", "이 에이전트의 다른 업데이트가 진행 중입니다")
 	}
@@ -307,11 +326,34 @@ func handOver(dir string, cfg config.Config, exe string, f update.Found, oldPID 
 		killProcess(helper)
 		return putBack("the new agent did not take over")
 	}
-	// The new program has taken over: the lock is its own now. When it was
-	// quick enough to end already there is nothing left to hand over.
-	_ = update.TransferLock(dir, os.Getpid(), helper)
+	// The new program has taken over: the locks are its own now. When it
+	// was quick enough to end already there is nothing left to hand over.
+	for _, d := range locks {
+		if err := updateTransfer(d, os.Getpid(), helper); err != nil {
+			return handOverFailed(dir, locks, helper, putBack, err)
+		}
+	}
 	handed = true
 	return nil
+}
+
+// errHandOverUnsettled: the update's locks could not be handed over, and
+// neither program holds them all now. Nothing more is written: the program
+// at the install place stays as it is, and the record is settled when an
+// agent starts next (settleProgress).
+var errHandOverUnsettled = errors.New("the update's locks could not be handed over and are not all this program's; nothing more was changed, the next start of the agent settles it")
+
+// handOverFailed is handOver's end when a lock could not be handed over.
+// The new program does not go on without them all and ends without a
+// change (update-finish, haveLocks). Once it has ended, what it was given
+// is taken back, and only with every lock this program's again is the old
+// program put back. Otherwise nothing is written (#88 review).
+func handOverFailed(dir string, locks []string, helper int, putBack func(string) error, cause error) error {
+	waitFor(func() bool { return !updatePID(helper) }, updateWaitLock+updateHandshake)
+	if updatePID(helper) || haveLocks(locks, updateWaitLock) != nil {
+		return fmt.Errorf("%w (%v)", errHandOverUnsettled, cause)
+	}
+	return putBack("the update's locks could not be handed over: " + cause.Error())
 }
 
 // updateLines are the lines check and setup show about updates: whether
@@ -379,9 +421,29 @@ func updateFinishCmd(dir string, args []string) error {
 		return err
 	}
 	prev := update.Sibling(exe, runtime.GOOS, "prev")
-	// The lock is this program's once the old agent hands it over; it goes
-	// when the update has ended, however it ended.
-	defer update.ReleaseLock(dir, os.Getpid())
+	// The locks are this program's once the old agent hands them over,
+	// right after the takeover is said below; they go when the update has
+	// ended, however it ended. An agent of 0.7.0 or later holds both and
+	// hands both over. One before 0.7.0 holds and hands over only the
+	// agent folder's: the install's is taken here, before the takeover is
+	// said, and without it nothing is taken over, so the old agent puts
+	// its program back (#88 review).
+	locks, err := changeLocks(dir)
+	if err != nil {
+		return err
+	}
+	me := os.Getpid()
+	for _, d := range locks {
+		defer update.ReleaseLock(d, me)
+	}
+	if len(locks) == 2 {
+		install := locks[0]
+		if parent := update.LockHolder(dir); parent == 0 || update.LockHolder(install) != parent {
+			if err := takeLock(install, updateWaitLock); err != nil {
+				return fmt.Errorf("the install's lock: %w", err)
+			}
+		}
+	}
 	// Who started it comes from the old agent's record, not from an
 	// argument: an older agent starts this program with the four above.
 	by := ""
@@ -403,11 +465,20 @@ func updateFinishCmd(dir string, args []string) error {
 	if err := record(update.ProgressFinishing, ""); err != nil {
 		return err
 	}
+	// The old agent hands its locks over as soon as it reads that. Nothing
+	// is changed without them all: another change of the install may hold
+	// one. Only who holds them all puts anything back: the old agent of
+	// 0.7.0 or later takes back what it gave once this program has ended,
+	// and otherwise the next start settles it (#88 review).
+	if err := haveLocks(locks, updateWaitLock); err != nil {
+		return fmt.Errorf("the update's locks were not handed over; nothing was changed: %w", err)
+	}
 	// The old agent ends first: two would fight for the PC's Tailscale node.
 	if oldPID > 0 && !waitFor(func() bool { return !updatePID(oldPID) }, updateWaitOld) && !updateEndStuck(exe, oldPID, service) {
 		if err := update.Restore(exe, prev, runtime.GOOS); err != nil {
 			return record(update.ProgressFailed, "the old agent did not stop, and putting it back failed: "+err.Error())
 		}
+		shellBack(exe, from)
 		return record(update.ProgressRolledBack, "the old agent did not stop")
 	}
 	if service {
@@ -431,21 +502,144 @@ func updateFinishCmd(dir string, args []string) error {
 			return record(update.ProgressFailed, reason)
 		}
 	}
+	// Once the update has taken, the Start menu shortcut and the uninstall
+	// entry say the new version: written here, under the lock, as the new
+	// agent's shell-sync finds the lock taken (#88 review).
+	done := func() error {
+		err := record(update.ProgressDone, "")
+		if updateShellSync() != nil {
+			// No detail: it would name this user's folders. The next start
+			// of the agent tries again (shell-sync).
+			fmt.Fprintln(os.Stderr, "the Start menu shortcut and the Settings > Apps entry were not written")
+		}
+		return err
+	}
 	if !start {
-		return record(update.ProgressDone, "")
+		return done()
 	}
 	reason, ok := startAndWatch(dir, cfg.Port, exe)
 	if ok {
-		return record(update.ProgressDone, "")
+		return done()
 	}
 	// The new agent did not come up: the old program goes back and runs.
+	// What the new version wrote goes with it, whether the old one comes up
+	// or not.
 	if err := update.Restore(exe, prev, runtime.GOOS); err != nil {
 		return record(update.ProgressFailed, reason+"; putting the old agent back failed: "+err.Error())
 	}
+	shellBack(exe, from)
 	if why, ok := startAndWatch(dir, cfg.Port, exe); !ok {
 		return record(update.ProgressFailed, reason+"; the old agent did not come up either: "+why)
 	}
 	return record(update.ProgressRolledBack, reason)
+}
+
+// shellBack is updateShellBack after an update went back to from. Its
+// error names no folder: it would name this user's folders.
+func shellBack(exe, from string) {
+	if updateShellBack(exe, from) != nil {
+		fmt.Fprintln(os.Stderr, "the Start menu shortcut and the Settings > Apps entry of the new version were not removed")
+	}
+}
+
+// takeLock takes the update lock in dir for this program, waiting up to d
+// while another holds it. A lock left by a program that ended is taken
+// over. An error other than busy is returned at once.
+func takeLock(dir string, d time.Duration) error {
+	var err error
+	waitFor(func() bool {
+		_, err = update.Lock(dir, os.Getpid(), updatePID)
+		return !errors.Is(err, update.ErrBusy)
+	}, d)
+	return err
+}
+
+// haveLocks waits up to d until this program holds the update lock in each
+// of dirs: handed over, or taken over from a program that ended. An error
+// other than busy is returned at once.
+func haveLocks(dirs []string, d time.Duration) error {
+	me := os.Getpid()
+	var err error
+	ok := waitFor(func() bool {
+		err = nil
+		for _, dir := range dirs {
+			if update.LockHolder(dir) == me {
+				continue
+			}
+			if _, e := update.Lock(dir, me, updatePID); e != nil {
+				err = e
+				return !errors.Is(e, update.ErrBusy)
+			}
+		}
+		return true
+	}, d)
+	if err == nil && !ok {
+		err = update.ErrBusy
+	}
+	return err
+}
+
+// changeLocks are the folders of the locks a change by this program takes,
+// in this order: the install's when it is the installed agent
+// (changeLockDir), then its agent folder's. An agent before 0.7.0 updates
+// under its agent folder's lock alone and hands it to update-finish, so
+// while such an update is under way that lock keeps out a shell-sync and
+// an uninstall of this version (#88 review).
+func changeLocks(dir string) ([]string, error) {
+	d, err := changeLockDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	if samePlace(realPlace(d), realPlace(dir)) {
+		return []string{dir}, nil
+	}
+	return []string{d, dir}, nil
+}
+
+// lockAll takes the update lock in each folder in turn for this program.
+// When one is busy (update.ErrBusy) or fails, the ones taken are let go. A
+// folder that is not there is passed over: no update is under way in it.
+// The returned func lets them all go, once.
+func lockAll(dirs ...string) (func(), error) {
+	var taken []func()
+	release := func() {
+		for i := len(taken) - 1; i >= 0; i-- {
+			taken[i]()
+		}
+		taken = nil
+	}
+	var seen []string
+	for _, d := range dirs {
+		if _, err := os.Stat(d); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		// One folder named twice (by case, a short name, a junction) is
+		// locked once: a second Lock would find it held, by this program.
+		real := realPlace(d)
+		if slices.ContainsFunc(seen, func(s string) bool { return samePlace(s, real) }) {
+			continue
+		}
+		seen = append(seen, real)
+		unlock, err := update.Lock(d, os.Getpid(), updatePID)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		taken = append(taken, unlock)
+	}
+	var once sync.Once
+	return func() { once.Do(release) }, nil
+}
+
+// lockHeld reports whether a running program holds the lock in one of
+// dirs.
+func lockHeld(dirs ...string) bool {
+	for _, d := range dirs {
+		if h := update.LockHolder(d); h > 0 && updatePID(h) {
+			return true
+		}
+	}
+	return false
 }
 
 // startAndWatch starts the agent from exe and checks it comes up within

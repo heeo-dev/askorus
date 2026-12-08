@@ -268,6 +268,57 @@ func TestTrayHostOpensSetupOnce(t *testing.T) {
 	}
 }
 
+// notes are the balloons the child is sent within d.
+func (c *fakeChild) notes(d time.Duration) []tray.Notice {
+	var got []tray.Notice
+	deadline := time.After(d)
+	for {
+		select {
+		case b := <-c.sent:
+			if m, err := tray.DecodeToIcon(b); err == nil && m.Type == tray.TypeNotify && m.Notice != nil {
+				got = append(got, *m.Notice)
+			}
+		case <-deadline:
+			return got
+		}
+	}
+}
+
+// PR-5: started from Explorer or the Start menu with the setup done, the
+// first icon says the agent runs; a restarted icon does not, and an agent
+// started from a terminal says nothing.
+func TestTrayHostAnnounces(t *testing.T) {
+	r := newHostRig(t, false, func(h *trayHost) { h.announce = true })
+	c := r.next(t)
+	c.state(t)
+	want := tray.Note(tray.LangEn, tray.NoteStarted, "")
+	if got := c.notes(200 * time.Millisecond); len(got) != 1 || got[0] != want {
+		t.Fatalf("first icon: %+v", got)
+	}
+	c.die()
+	c2 := r.next(t)
+	c2.state(t)
+	if got := c2.notes(200 * time.Millisecond); len(got) != 0 {
+		t.Fatalf("restarted icon: %+v", got)
+	}
+	quiet := newHostRig(t, false)
+	c3 := quiet.next(t)
+	c3.state(t)
+	if got := c3.notes(200 * time.Millisecond); len(got) != 0 {
+		t.Fatalf("from a terminal: %+v", got)
+	}
+	// Not set up yet: the setup window opens instead.
+	setup := newHostRig(t, false, func(h *trayHost) {
+		h.announce = true
+		h.snapshot = func() tray.Snapshot { return tray.Snapshot{Lang: tray.LangEn} }
+	})
+	c4 := setup.next(t)
+	c4.state(t)
+	if n := c4.shown(200 * time.Millisecond); n != 1 {
+		t.Fatalf("show-setup sent %d times", n)
+	}
+}
+
 // PR-4: `askorus-agent tray show` sets the event the running agent waits
 // on, and the agent opens the setup window (plan part 29).
 func TestTrayShowEvent(t *testing.T) {

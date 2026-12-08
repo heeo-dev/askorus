@@ -115,7 +115,8 @@ $others = @(
 )
 
 # An agent: no local paths in it (-trimpath), no debug symbols, the version
-# in main.version (the app reads it from /v1/info). The tags leave out the
+# in main.version (the app reads it from /v1/info), and main.official=1:
+# only these builds install themselves from Explorer (#59). The tags leave out the
 # parts of the Tailscale library the agent must not carry (tsnode.BuildTags:
 # a port on the PC's own addresses, diagnostics, the log uploader).
 $tsTags = 'ts_omit_peerapiserver,ts_omit_c2n,ts_omit_logtail'
@@ -123,7 +124,7 @@ function Build([string]$file, [string]$os, [string]$arch) {
     $env:GOOS = $os; $env:GOARCH = $arch; $env:CGO_ENABLED = '0'
     Push-Location $src
     try {
-        & go build -trimpath -tags $tsTags -ldflags "-s -w -X main.version=$Version" -o $file ./cmd/askorus-agent
+        & go build -trimpath -tags $tsTags -ldflags "-s -w -X main.version=$Version -X main.official=1" -o $file ./cmd/askorus-agent
         if ($LASTEXITCODE -ne 0) { throw "go build failed for $os/$arch" }
     } finally {
         Pop-Location

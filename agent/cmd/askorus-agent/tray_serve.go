@@ -38,7 +38,8 @@ func trayMayRun() bool {
 // trayDeps is what serve has that the icon shows or uses.
 type trayDeps struct {
 	dir      string
-	port     int // names the agent's show-setup event
+	port     int  // names the agent's show-setup event
+	announce bool // started from Explorer or the Start menu (PR-5)
 	logger   *slog.Logger
 	watch    *nodeWatch
 	store    *devices.Store
@@ -57,6 +58,7 @@ type trayDeps struct {
 func startTray(ctx context.Context, d *trayDeps) *trayHost {
 	trayRetryFromEnv()
 	h := newTrayHost(d.dir, d.logger)
+	h.announce = d.announce
 	h.wanted = func() bool {
 		cfg, err := config.Load(d.dir)
 		return err == nil && cfg.TrayOn()

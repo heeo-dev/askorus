@@ -94,6 +94,8 @@ Mac에서는 에이전트를 SSH가 아니라 Mac 화면에서 연 터미널에�
 irm https://github.com/heeo-dev/askorus/releases/latest/download/install.ps1 | iex
 ```
 
+**Windows, 터미널 없이(0.7.0부터).** [최신 릴리스](https://github.com/heeo-dev/askorus/releases/latest)에서 `askorus-agent-windows-amd64.exe`를 받아 두 번 누르세요('관리자 권한으로 실행' 말고). 파일에 아직 서명이 없어 Windows가 먼저 'PC를 보호했습니다'라고 할 수 있습니다. '추가 정보'를 누르고 '실행'을 고르세요. 이 파일 때문에 SmartScreen이나 다른 보안 기능을 끄지는 마세요. 작은 창이 이 Windows 사용자에게 설치할지 묻고, 로그인할 때 켜기와 터미널에서 쓰기(PATH) 두 가지를 고를 수 있습니다(둘 다 켜짐). 위의 한 줄과 같은 폴더에 설치하고, 시작 메뉴와 '설정 › 앱'에 Askorus를 넣고, 에이전트를 켜서 설정 도우미를 엽니다. 받은 파일은 그 뒤 지워도 됩니다. 이미 설치돼 있으면 받은 파일을 열어도 아무것도 바꾸지 않고 설치된 에이전트를 엽니다. 새 버전은 에이전트의 서명된 업데이트로 받습니다(작업표시줄 아이콘 메뉴의 [업데이트 확인]).
+
 **macOS와 Linux.** 터미널을 열고 아래 한 줄을 붙여 넣으세요(`sudo` 없이, 본인 계정으로).
 
 ```sh
@@ -218,6 +220,8 @@ PC의 Claude Code나 Codex에 내 운영체제에 맞는 글을 붙여 넣으세
 3. Askorus는 이제 폰의 Tailscale 앱과 PC의 Tailscale을 쓰지 않습니다. 다른 데 쓰고 있다면 그대로 두세요. 에이전트용으로 걸어 둔 옛 `tailscale serve` 설정은 저절로 지워지지 않습니다. PC에서 `tailscale serve status`로 볼 수 있고, `tailscale serve --https=<포트> off`로 끕니다.
 
 ## 지우기
+
+**Windows(0.7.0부터):** '설정 › 앱 › Askorus PC agent › 제거'. 먼저 묻고, 기본으로는 설정과 짝 맺은 폰, 이 PC의 Tailscale 로그인을 남겨 다시 설치하면 이어서 씁니다(체크하면 그것까지 지움). 에이전트를 끄고, 로그인할 때 켜기와 PATH, 시작 메뉴 바로 가기를 없애고, 설치 폴더를 지웁니다. 어느 시스템에서나 터미널로도 됩니다.
 
 ```
 askorus-agent uninstall

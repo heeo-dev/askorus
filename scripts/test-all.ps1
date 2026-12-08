@@ -100,6 +100,14 @@ Step 'install script' $root 'powershell' @('-NoProfile', '-ExecutionPolicy', 'By
 # its icon without a window, dies, updates and rolls back from the icon.
 Step 'taskbar icon' $root 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'test-tray.ps1')) '^(ALL PASSED|   FAIL)'
 
+# Installing from Explorer and uninstalling from Settings > Apps (#59,
+# PR-5): a test install place, Start menu and registry key of its own.
+Step 'self-install' $root 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'test-selfinstall.ps1')) '^(ALL PASSED|   FAIL)'
+
+# The update from 0.6.7 (built from its tag) to this build, and back (#88
+# review): the same test install place, Start menu and registry key.
+Step 'update from 0.6.x' $root 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'test-update-old.ps1')) '^(ALL PASSED|   FAIL)'
+
 if (-not (Test-Path (Join-Path $app 'node_modules'))) { Step 'app: npm ci' $app 'npm' @('ci', '--no-audit', '--no-fund') }
 Step 'app: typecheck' $app 'npx' @('tsc', '--noEmit')
 # Two jest workers (2026-11-19): with as many as the PC has cores, Claude Code

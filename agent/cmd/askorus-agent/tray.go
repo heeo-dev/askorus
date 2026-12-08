@@ -101,6 +101,10 @@ type trayHost struct {
 	out  chan tray.ToIcon
 	done chan struct{}
 
+	// announce: the agent was started from Explorer or the Start menu
+	// (PR-5), so the first icon says it runs when the setup is done.
+	announce bool
+
 	mu        sync.Mutex
 	busy      map[string]bool // requests being carried out, by Do
 	lastCheck time.Time       // when the last update-check was taken
@@ -199,8 +203,15 @@ func (h *trayHost) run(ctx context.Context) {
 				// icon is started again.
 				if !opened {
 					opened = true
-					if !h.snapshot().SetupDone {
-						if b, err := tray.EncodeToIcon(tray.ToIcon{Type: tray.TypeShowSetup}); err == nil {
+					first := tray.ToIcon{Type: tray.TypeShowSetup}
+					if s := h.snapshot(); s.SetupDone {
+						first = tray.ToIcon{}
+						if h.announce {
+							first = tray.ToIcon{Type: tray.TypeNotify, Notice: noticePtr(tray.Note(s.Lang, tray.NoteStarted, ""))}
+						}
+					}
+					if first.Type != "" {
+						if b, err := tray.EncodeToIcon(first); err == nil {
 							_ = child.Send(b)
 						}
 					}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -16,6 +17,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/heeo-dev/askorus/agent/internal/logx"
+	"github.com/heeo-dev/askorus/agent/internal/winshell"
 )
 
 // The background agent is controlled through a named event in this logon
@@ -113,8 +115,29 @@ func autostartCommand(exe string) string {
 	return `"` + exe + `" start`
 }
 
+// hkcu is the HKCU key path for path. A real run uses this user's keys. A
+// test run (no Tailscale node) uses the test key of ASKORUS_TEST_REG_ROOT
+// when its build takes test places (selfTest); without one it may read
+// this user's keys but never write them (#88 review).
+func hkcu(path string, write bool) (string, error) {
+	if os.Getenv(noNodeEnv) != "1" {
+		return path, nil
+	}
+	if root := os.Getenv(testRegEnv); root != "" && selfTest() {
+		return winshell.Places{RegPrefix: root}.Key(path)
+	}
+	if write {
+		return "", errors.New("a test run does not write this user's registry")
+	}
+	return path, nil
+}
+
 func autostartSet(exe string) error {
-	k, _, err := registry.CreateKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)
+	key, err := hkcu(runKey, true)
+	if err != nil {
+		return err
+	}
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, key, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
@@ -123,7 +146,14 @@ func autostartSet(exe string) error {
 }
 
 func autostartRemove() error {
-	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)
+	key, err := hkcu(runKey, true)
+	if err != nil {
+		return err
+	}
+	k, err := registry.OpenKey(registry.CURRENT_USER, key, registry.SET_VALUE)
+	if errors.Is(err, registry.ErrNotExist) && key != runKey {
+		return nil // a test key with no Run value yet
+	}
 	if err != nil {
 		return err
 	}
@@ -134,18 +164,106 @@ func autostartRemove() error {
 	return nil
 }
 
-// autostartGet returns the registered command, or "".
+// autostartGet returns the registered command, or "" (none, or it could
+// not be read): for what is shown, never for what is changed.
 func autostartGet() string {
-	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE)
+	v, _, _ := autostartRead()
+	return v
+}
+
+// autostartRead reads the Run value: there is false only when it is
+// surely not there, and a value that cannot be read is an error, so it is
+// never taken for none and replaced (#88 review). A value that is not text
+// is there and is not the agent's command.
+var autostartRead = func() (v string, there bool, err error) {
+	key, err := hkcu(runKey, false)
 	if err != nil {
-		return ""
+		return "", false, err
+	}
+	k, err := registry.OpenKey(registry.CURRENT_USER, key, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
 	}
 	defer k.Close()
-	v, _, err := k.GetStringValue(runValueName)
-	if err != nil {
-		return ""
+	v, _, err = k.GetStringValue(runValueName)
+	switch {
+	case errors.Is(err, registry.ErrNotExist):
+		return "", false, nil
+	case errors.Is(err, registry.ErrUnexpectedType):
+		return "", true, nil
+	case err != nil:
+		return "", false, err
 	}
-	return v
+	return v, true, nil
+}
+
+// runValueFor reports whether the Run value v starts exe: the agent's own
+// value is `"<exe>" start` (autostartCommand).
+func runValueFor(v, exe string) bool {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(v), `"`)
+	if !ok {
+		return false
+	}
+	p, args, ok := strings.Cut(rest, `"`)
+	return ok && strings.TrimSpace(args) == "start" && sameFile(p, exe)
+}
+
+// errAutostartOther: the Run value starts another program, so it is left.
+var errAutostartOther = fail("start at sign-in starts another program; it was left as it is",
+	"로그인할 때 켜기가 다른 프로그램을 켜고 있어 그대로 두었습니다")
+
+// autostartSetOwn sets the Run value to exe unless it starts another
+// program (the self-install, #88 review).
+func autostartSetOwn(exe string) error {
+	v, there, err := autostartRead()
+	if err != nil {
+		return err
+	}
+	if there && !runValueFor(v, exe) {
+		return errAutostartOther
+	}
+	return autostartSet(exe)
+}
+
+// autostartRemoveOwn removes the Run value only when it starts this
+// program (uninstall, #88 review); a value that cannot be read is left
+// and said.
+func autostartRemoveOwn() error {
+	exe, err := ownExe()
+	if err != nil {
+		return err
+	}
+	v, there, err := autostartRead()
+	if err != nil {
+		return err
+	}
+	if !there || !runValueFor(v, exe) {
+		return nil
+	}
+	return autostartRemove()
+}
+
+// longPath is p with its short (8.3) names spelled out; p when that fails.
+func longPath(p string) string {
+	in, err := windows.UTF16PtrFromString(p)
+	if err != nil {
+		return p
+	}
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetLongPathName(in, &buf[0], uint32(len(buf)))
+	if err != nil || n == 0 || int(n) > len(buf) {
+		return p
+	}
+	return windows.UTF16ToString(buf[:n])
+}
+
+// sameFile reports whether a and b name the same file path, short names
+// spelled out.
+func sameFile(a, b string) bool {
+	return samePlace(a, b) || samePlace(longPath(a), longPath(b))
 }
 
 // This user's PATH lives in HKCU\Environment. Its value type is kept
@@ -164,7 +282,14 @@ func expandEnv(s string) string {
 }
 
 func userPath() (string, uint32, error) {
-	k, err := registry.OpenKey(registry.CURRENT_USER, envKey, registry.QUERY_VALUE)
+	key, err := hkcu(envKey, false)
+	if err != nil {
+		return "", 0, err
+	}
+	k, err := registry.OpenKey(registry.CURRENT_USER, key, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) && key != envKey {
+		return "", registry.EXPAND_SZ, nil // a test key with no PATH yet
+	}
 	if err != nil {
 		return "", 0, err
 	}
@@ -177,7 +302,11 @@ func userPath() (string, uint32, error) {
 }
 
 func setUserPath(v string, typ uint32) error {
-	k, _, err := registry.CreateKey(registry.CURRENT_USER, envKey, registry.SET_VALUE)
+	key, err := hkcu(envKey, true)
+	if err != nil {
+		return err
+	}
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, key, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
@@ -189,6 +318,9 @@ func setUserPath(v string, typ uint32) error {
 	}
 	if err != nil {
 		return err
+	}
+	if key != envKey {
+		return nil // a test key: nothing to tell the running programs
 	}
 	const hwndBroadcast, wmSettingChange, smtoAbortIfHung = 0xffff, 0x001A, 0x0002
 	name, _ := windows.UTF16PtrFromString("Environment")

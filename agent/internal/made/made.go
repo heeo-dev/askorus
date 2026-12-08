@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/heeo-dev/askorus/agent/internal/config"
 	"github.com/heeo-dev/askorus/agent/internal/core"
 	"github.com/heeo-dev/askorus/agent/internal/runs"
 )
@@ -95,8 +96,13 @@ func Open(dir string) (*Store, error) {
 func (s *Store) Dir() string { return s.dir }
 
 // clearFolder deletes the store's own files: copies by their name and the
-// temporary files of a copy cut off half way. Anything else stays.
+// temporary files of a copy cut off half way. Anything else stays, and so
+// does all in a folder reached through a link or a junction: nothing is
+// deleted through one (#88 review).
 func (s *Store) clearFolder() {
+	if config.Linked(s.dir) {
+		return
+	}
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return

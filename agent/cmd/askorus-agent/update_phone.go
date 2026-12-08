@@ -255,8 +255,9 @@ func (u *phoneUpdater) run(o updateOrigin, cfg config.Config, exe string, f upda
 		err = handOver(u.dir, cfg, exe, f, os.Getpid(), true, o.by())
 	}
 	if err != nil {
-		// Nothing was changed (or it was put back): work goes on.
-		if p, ok := update.ReadProgress(u.dir); !ok || p.To != to || p.State == update.ProgressSwapped || p.State == update.ProgressFinishing {
+		// Nothing was changed (or it was put back): work goes on. When the
+		// locks are nobody's, the record is left for the next start.
+		if p, ok := update.ReadProgress(u.dir); !errors.Is(err, errHandOverUnsettled) && (!ok || p.To != to || p.State == update.ProgressSwapped || p.State == update.ProgressFinishing) {
 			_ = update.WriteProgress(u.dir, update.Progress{From: version, To: to, State: update.ProgressNotTaken, Reason: err.Error(), At: updateNow(), By: o.by()})
 		}
 		u.logger.Warn("update not taken", "by", o.by(), "to", to, "err", err.Error())
@@ -282,18 +283,30 @@ func (u *phoneUpdater) run(o updateOrigin, cfg config.Config, exe string, f upda
 // lock, and a new program it was downloading (askorus-agent.new), which
 // would otherwise stay until the next update.
 func settleProgress(dir string) {
-	held := update.LockHolder(dir)
-	underWay := held > 0 && updatePID(held)
-	if !underWay {
-		// Taken for a moment (a lock left behind is taken over), so that no
-		// update starts while the files are removed.
-		if unlock, err := update.Lock(dir, os.Getpid(), updatePID); err == nil {
+	// An update by an agent before 0.7.0 holds only the agent folder's
+	// lock, one by this version both (changeLocks, #88 review).
+	locks, _ := changeLocks(dir)
+	if !lockHeld(locks...) {
+		// Taken while the files are removed and the record is settled (a
+		// lock left behind is taken over), so that no update starts
+		// meanwhile. When another took it first, it is under way.
+		if unlock, err := lockAll(locks...); err == nil {
 			if exe, err := updateExe(); err == nil {
 				_ = os.Remove(update.Sibling(exe, runtime.GOOS, "new"))
 			}
+			settleRecord(dir, false)
 			unlock()
 		}
+		return
 	}
+	settleRecord(dir, true)
+}
+
+// settleRecord is settleProgress's change of the record. underWay: a
+// running program holds a lock, and the record is settled only when the
+// update would have ended long ago (the pid is another program's after a
+// restart, #72).
+func settleRecord(dir string, underWay bool) {
 	p, ok := update.ReadProgress(dir)
 	if !ok || (p.State != update.ProgressSwapped && p.State != update.ProgressFinishing) {
 		return

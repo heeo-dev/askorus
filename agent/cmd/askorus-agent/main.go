@@ -34,6 +34,7 @@ import (
 	"github.com/heeo-dev/askorus/agent/internal/core"
 	"github.com/heeo-dev/askorus/agent/internal/devices"
 	"github.com/heeo-dev/askorus/agent/internal/dialog"
+	"github.com/heeo-dev/askorus/agent/internal/early"
 	"github.com/heeo-dev/askorus/agent/internal/hidden"
 	"github.com/heeo-dev/askorus/agent/internal/logx"
 	"github.com/heeo-dev/askorus/agent/internal/made"
@@ -151,7 +152,9 @@ func main() {
 		os.Exit(trayUICmd(os.Args[2:]))
 	}
 	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
-		printError(os.Stderr, err)
+		if !clickFailed(err) {
+			printError(os.Stderr, err)
+		}
 		os.Exit(1)
 	}
 }
@@ -160,6 +163,11 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	dir, err := config.Dir()
 	if err != nil {
 		return err
+	}
+	// Opened from Explorer (early took its console window away): install,
+	// start or open the setup window (part 29, PR-5).
+	if len(args) == 0 && early.Launch == early.LaunchClick {
+		return clickCmd(dir)
 	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprintf(out, usage, dir, dir)
@@ -219,6 +227,10 @@ func run(args []string, in io.Reader, out io.Writer) error {
 		return updateCmd(dir, args[1:], out)
 	case updateFinishArg:
 		return updateFinishCmd(dir, args[1:])
+	case uninstallUIArg: // Settings › Apps' (part 29), not a command for people
+		return uninstallUICmd(dir)
+	case shellSyncArg: // serve's (decision G), not a command for people
+		return shellSyncCmd(dir)
 	case "end-stuck": // install.sh's (R-178), not a command for people
 		return endStuckCmd(dir, args[1:], out)
 	}
@@ -373,9 +385,17 @@ func serve(dir string, args []string) error {
 			"포트 %d로 에이전트가 이미 돌고 있습니다. 먼저 끄세요: askorus-agent shutdown", cfg.Port)
 	}
 	detached := os.Getenv(detachedEnv) == "1" // openLog takes the mark away
+	announce := os.Getenv(announceEnv) == "1" // not for the AI programs either
+	os.Unsetenv(announceEnv)
 	logger, closeLog, err := openLog(dir)
 	if err != nil {
 		return err
+	}
+	// The Start menu shortcut and the Settings › Apps entry of an agent an
+	// update or the one-line install put in place (decision G).
+	shellSyncLater(logger)
+	if announce {
+		logger.Info("started from Explorer or the Start menu")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -522,7 +542,7 @@ func serve(dir string, args []string) error {
 	defer stopTray()
 	var icon *trayHost
 	if trayMayRun() {
-		icon = startTray(trayCtx, &trayDeps{dir: dir, port: cfg.Port, logger: logger, watch: watch, store: store, pairer: pairer,
+		icon = startTray(trayCtx, &trayDeps{dir: dir, port: cfg.Port, announce: announce, logger: logger, watch: watch, store: store, pairer: pairer,
 			adapters: append([]core.Adapter{adapter}, askOnly...), updater: updater, work: apiSrv,
 			quit: func() { quitOnce.Do(func() { close(quitReq) }) }})
 	}

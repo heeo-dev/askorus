@@ -94,6 +94,8 @@ The agent runs on Windows, macOS and Linux. It is one line on each, and needs no
 irm https://github.com/heeo-dev/askorus/releases/latest/download/install.ps1 | iex
 ```
 
+**Windows without a terminal (from 0.7.0).** Download `askorus-agent-windows-amd64.exe` from the [latest release](https://github.com/heeo-dev/askorus/releases/latest) and double-click it (not "Run as administrator"). Windows may first say it protected your PC, because the file is not signed yet: choose More info, then Run anyway. Do not turn off SmartScreen or other security settings for it. A small window asks to install it for this Windows user, with two choices, start at sign-in and use from a terminal (PATH), both on. It installs to the same folder as the line above, adds Askorus to the Start menu and to Settings > Apps, starts the agent and opens its setup window. You can delete the downloaded file afterwards. If the agent is installed already, opening a downloaded file replaces nothing: it opens the installed agent, and a newer version comes through the agent's own signed update (Check for updates in its taskbar icon's menu).
+
 **macOS and Linux.** Open a terminal and paste (as yourself, without `sudo`):
 
 ```sh
@@ -218,6 +220,8 @@ Still stuck? [Open an issue](https://github.com/heeo-dev/askorus/issues/new/choo
 3. Askorus no longer uses the Tailscale app on the phone or Tailscale on the PC. Keep them if you use them for other things. The old `tailscale serve` entry you made for the agent is not removed for you: `tailscale serve status` on the PC shows it, and `tailscale serve --https=<port> off` turns it off.
 
 ## Uninstall
+
+**Windows (from 0.7.0):** Settings > Apps > Askorus PC agent > Uninstall. It asks first; by default it keeps the settings, the paired phones and the PC's Tailscale sign-in, so a new install goes on with them (tick the box to delete those too). It stops the agent, removes start at sign-in, the PATH entry and the Start menu shortcut, and deletes the install folder. Or, on any system, in a terminal:
 
 ```
 askorus-agent uninstall

@@ -24,6 +24,7 @@ import (
 	"github.com/heeo-dev/askorus/agent/internal/made"
 	"github.com/heeo-dev/askorus/agent/internal/proc"
 	"github.com/heeo-dev/askorus/agent/internal/tsnode"
+	"github.com/heeo-dev/askorus/agent/internal/update"
 	"github.com/heeo-dev/askorus/agent/internal/uploads"
 )
 
@@ -52,6 +53,9 @@ func startCmd(dir string, args []string, out io.Writer) error {
 	cfg, err := config.Load(dir)
 	if err != nil {
 		return err
+	}
+	if startFromClick(dir, cfg.Port) {
+		return nil
 	}
 	if agentRunning(cfg.Port) {
 		say(out, m("the agent already runs", "에이전트가 이미 돌고 있습니다"))
@@ -113,6 +117,9 @@ func startSignInNote(claudePath string) (msg, bool) {
 // pidFile holds the running agent's process id while it serves.
 const pidFile = "agent.pid"
 
+// stopSignal is signalStop; tests make it fail.
+var stopSignal = signalStop
+
 func readPID(dir string) int {
 	b, err := os.ReadFile(filepath.Join(dir, pidFile))
 	if err != nil {
@@ -131,7 +138,13 @@ func shutdownCmd(dir string, out io.Writer) error {
 		return err
 	}
 	pid := readPID(dir)
-	if err := signalStop(cfg.Port); err != nil {
+	if err := stopSignal(cfg.Port); err != nil {
+		// Not running only when nothing of it is seen: a stop that could not
+		// be asked for is an error, so an uninstall does not go on (#88
+		// review).
+		if agentRunning(cfg.Port) {
+			return fail("could not ask the agent to stop (%v)", "에이전트에게 멈추라고 하지 못했습니다 (%v)", err)
+		}
 		say(out, m("the agent is not running", "에이전트가 돌고 있지 않습니다"))
 		return nil
 	}
@@ -414,9 +427,10 @@ func checkCmd(dir string, out io.Writer) error {
 
 // uninstallAutostart, uninstallPath and uninstallJudgeCleanup are
 // replaced in tests so they never touch the real logon entry or PATH, or
-// run the real opencode against the real judge folder.
+// run the real opencode against the real judge folder. uninstallAutostart
+// removes the logon entry only when it starts this program (#88 review).
 var (
-	uninstallAutostart    = autostartRemove
+	uninstallAutostart    = autostartRemoveOwn
 	uninstallPath         = userPathRemove
 	uninstallJudgeCleanup = cleanupJudgeFolder
 )
@@ -452,9 +466,32 @@ func cleanupJudgeFolder(ctx context.Context, cfg config.Config, folder string) e
 func uninstallCmd(dir string, args []string, in io.Reader, out io.Writer) error {
 	fs := flag.NewFlagSet("uninstall", flag.ContinueOnError)
 	yes := fs.Bool("yes", false, "do not ask")
-	all := fs.Bool("all", false, "also delete settings and logs (the whole agent folder)")
+	all := fs.Bool("all", false, "also delete the agent's settings and logs (files it did not make stay)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	return uninstallRun(dir, uninstallOpts{all: *all, yes: *yes}, in, out)
+}
+
+// uninstallOpts: all deletes the agent's files too, yes does not ask, and
+// held says the caller holds the install's lock (Settings › Apps).
+type uninstallOpts struct{ all, yes, held bool }
+
+// errChangeBusy: another change to this agent's install holds the lock.
+var errChangeBusy = fail("an update, an install or an uninstall of this agent is under way; try again when it has ended",
+	"이 에이전트의 업데이트, 설치나 제거가 진행 중입니다. 끝난 뒤 다시 하세요")
+
+// uninstallRun is uninstall's work. It takes the lock every change to this
+// program's install takes (changeLockDir) and checks again under it, so it
+// never runs with an update, an install, shell-sync or another uninstall
+// (#88 review).
+func uninstallRun(dir string, o uninstallOpts, in io.Reader, out io.Writer) error {
+	// The folder -all deletes in is checked before anything is changed: it
+	// can be any folder ASKORUS_AGENT_DIR names (#88 review).
+	if o.all {
+		if err := agentDirDeletable(dir); err != nil {
+			return err
+		}
 	}
 	cfg, err := config.Load(dir)
 	if err != nil {
@@ -486,27 +523,69 @@ func uninstallCmd(dir string, args []string, in io.Reader, out io.Writer) error 
 	// The photos of questions (#14): the agent deletes them itself, so the
 	// folder is empty unless an agent was cut off.
 	uploadsFolder, _ := config.UploadsFolder(dir)
-	if uploadsFolder != "" {
+	if uploadsFolder != "" && !config.Linked(uploadsFolder) {
 		plan = append(plan, m("delete the photos left in %s", "%s에 남은 사진 삭제", uploadsFolder))
 	}
 	madeFolder, _ := config.MadeFolder(dir)
-	if madeFolder != "" {
+	if madeFolder != "" && !config.Linked(madeFolder) {
 		plan = append(plan, m("delete the made pictures left in %s", "%s에 남은 만든 사진 삭제", madeFolder))
 	}
-	if *all {
-		plan = append(plan, m("delete %s", "%s 삭제", dir))
+	if o.all {
+		plan = append(plan, m("delete the agent's settings and logs in %s (files it did not make stay)", "%s의 에이전트 설정과 기록 삭제 (에이전트가 만들지 않은 파일은 둠)", dir))
 	}
 	say(out, m("This will:", "다음을 합니다:"))
 	for _, p := range plan {
 		fmt.Fprintf(out, "  - %s / %s\n", p.en, p.ko)
 	}
-	if !*yes {
+	if !o.yes {
 		yesNoPrompt(out, m("Type y and press Enter to go ahead. Just Enter changes nothing.",
 			"진행하려면 y를 누르고 Enter, 그만두려면 그냥 Enter를 누르세요."))
 		line, _ := bufio.NewReader(in).ReadString('\n')
 		if !yesAnswers[normalizeAnswer(line)] {
 			say(out, m("nothing was changed", "아무것도 바꾸지 않았습니다"))
 			return nil
+		}
+	}
+	release := func() {}
+	if !o.held {
+		// Both locks for the installed agent, so an update by an agent
+		// before 0.7.0 keeps it out too (changeLocks, #88 review).
+		lockDir, err := changeLockDir(dir)
+		if err != nil {
+			return err
+		}
+		_, statErr := os.Lstat(lockDir)
+		madeLockDir := errors.Is(statErr, os.ErrNotExist)
+		if err := os.MkdirAll(lockDir, 0o700); err != nil {
+			return err
+		}
+		locks, err := changeLocks(dir)
+		if err != nil {
+			return err
+		}
+		unlock, err := lockAll(locks...)
+		if errors.Is(err, update.ErrBusy) {
+			return errChangeBusy
+		}
+		if err != nil {
+			return err
+		}
+		locked := true
+		release = func() {
+			if locked {
+				unlock()
+				locked = false
+				if madeLockDir {
+					os.Remove(lockDir) // only when empty
+				}
+			}
+		}
+		defer release()
+		// Checked again under the lock: another uninstall may have run.
+		if o.all {
+			if err := agentDirDeletable(dir); err != nil {
+				return err
+			}
 		}
 	}
 	// Only the running agent can tell Tailscale that the device is gone.
@@ -543,6 +622,12 @@ func uninstallCmd(dir string, args []string, in io.Reader, out io.Writer) error 
 			return err
 		}
 	}
+	// A shortcut or an entry that stays stops it here: the paired phones
+	// and the settings stay too, so it can be run again (#88 review).
+	if err := uninstallShell(); err != nil {
+		return fail("could not remove the Start menu shortcut or the Settings › Apps entry; the settings stay, so run uninstall again (%v)",
+			"시작 메뉴 바로 가기나 '설정 › 앱' 항목을 지우지 못했습니다. 설정은 남겨 두었으니 uninstall을 다시 하세요 (%v)", err)
+	}
 	for _, f := range []string{devices.FileName, "pairing.json", "pairing-request.json", "pairing-decision.json", "pairing-result.json", "pairing-alive", "pairing-used.json", "pairing-qr.png"} {
 		os.Remove(filepath.Join(dir, f))
 	}
@@ -558,7 +643,9 @@ func uninstallCmd(dir string, args []string, in io.Reader, out io.Writer) error 
 	os.Remove(schemaFile)
 	os.Remove(synthSchemaFile)
 	os.Remove(refineSchemaFile)
-	if uploadsFolder != "" {
+	// A media folder that is a link or a junction, or is reached through
+	// one, is left alone: nothing is deleted through it (#88 review).
+	if uploadsFolder != "" && !config.Linked(uploadsFolder) {
 		// Open deletes the store's own files and nothing else; Close then
 		// leaves the folder empty, and an empty folder is removed.
 		if photos, err := uploads.Open(uploadsFolder); err == nil {
@@ -566,15 +653,27 @@ func uninstallCmd(dir string, args []string, in io.Reader, out io.Writer) error 
 			os.Remove(uploadsFolder)
 		}
 	}
-	if madeFolder != "" {
+	if madeFolder != "" && !config.Linked(madeFolder) {
 		if copies, err := made.Open(madeFolder); err == nil {
 			copies.Close()
 			os.Remove(madeFolder)
 		}
 	}
-	if *all {
-		if err := os.RemoveAll(dir); err != nil {
-			return err
+	if o.all {
+		// Only the agent's own files, agent.json last: a delete that stops
+		// keeps the settings, so it can be run again (#88 review).
+		left, err := clearAgentFiles(dir)
+		if err == nil {
+			err = removeSettings(dir)
+		}
+		if err != nil {
+			return fail("could not delete every file of the agent in %s; its settings stay, so run uninstall -all again (%v)",
+				"%s의 에이전트 파일을 다 지우지 못했습니다. 설정은 남겨 두었으니 uninstall -all을 다시 하세요 (%v)", dir, err)
+		}
+		release()      // the lock may be in the agent folder
+		os.Remove(dir) // only when nothing is left in it
+		if len(left) > 0 {
+			say(out, m("files the agent did not make were left in %s: %s", "에이전트가 만들지 않은 파일은 %s에 그대로 두었습니다: %s", dir, strings.Join(left, ", ")))
 		}
 	}
 	say(out, m("uninstalled; delete %s yourself", "지웠습니다. %s 파일은 직접 지우세요", exeName))

@@ -12,6 +12,7 @@ type words struct {
 	newer, upToDate, checkFailed                                   string
 	updateRefused, updateChanged, updateFailedRecently, updateOff  string
 	noLoginLink, autostartFailed, failed                           string
+	started                                                        string
 }
 
 var wordsBy = map[string]words{
@@ -20,7 +21,7 @@ var wordsBy = map[string]words{
 		confirmLogout: "이 PC를 Tailscale에서 로그아웃할까요?\n\n다시 로그인할 때까지 폰에서 이 PC에 닿지 못합니다. 짝 맺은 폰은 그대로입니다.",
 		confirmUpdate: "%s 버전으로 업데이트할까요?\n\n업데이트하는 동안 폰이 잠깐 끊깁니다. 답을 기다리는 질문이 있으면 끝날 때까지 10분까지 기다립니다.",
 		busy:          "\n\n지금 답을 기다리는 질문 %d개, 열어 둔 폴더 %d개",
-		confirmQuit:   "Askorus 에이전트를 끌까요?\n\n폰에서 이 PC에 연결할 수 없게 됩니다. 다시 켜려면 터미널에서 askorus-agent start를 실행하세요.",
+		confirmQuit:   "Askorus 에이전트를 끌까요?\n\n폰에서 이 PC에 연결할 수 없게 됩니다. 다시 켜려면 시작 메뉴의 Askorus를 누르거나 터미널에서 askorus-agent start를 실행하세요.",
 		about: "Askorus PC 에이전트 %s\n\n" +
 			"Anthropic, OpenAI, Google의 공식 제품이 아닙니다.\n" +
 			"라이선스: Apache-2.0\n" +
@@ -36,13 +37,14 @@ var wordsBy = map[string]words{
 		noLoginLink:          "Tailscale 로그인 링크를 받지 못했습니다. 터미널에서 askorus-agent login을 실행해 보세요.",
 		autostartFailed:      "로그인할 때 켜기를 바꾸지 못했습니다. 터미널에서 askorus-agent autostart를 실행해 보세요.",
 		failed:               "하지 못했습니다. 기록 폴더의 agent.log에 까닭이 있습니다.",
+		started:              "Askorus가 켜졌습니다. 폰에서 이 PC를 쓸 수 있습니다.",
 	},
 	LangEn: {
 		confirmRevoke: "Disconnect %s?\n\nThis phone cannot reach this PC until it pairs again.",
 		confirmLogout: "Sign this PC out of Tailscale?\n\nPhones cannot reach this PC until it signs in again. Paired phones stay paired.",
 		confirmUpdate: "Update to %s?\n\nPhones lose this PC for a moment while it updates. Questions still being answered are waited for, up to 10 minutes.",
 		busy:          "\n\nRight now: %d questions being answered, %d folders kept open",
-		confirmQuit:   "Quit the Askorus agent?\n\nPhones cannot reach this PC until it runs again. To start it again, run askorus-agent start in a terminal.",
+		confirmQuit:   "Quit the Askorus agent?\n\nPhones cannot reach this PC until it runs again. To start it again, open Askorus in the Start menu or run askorus-agent start in a terminal.",
 		about: "Askorus PC agent %s\n\n" +
 			"Not an official product of Anthropic, OpenAI or Google.\n" +
 			"License: Apache-2.0\n" +
@@ -58,6 +60,7 @@ var wordsBy = map[string]words{
 		noLoginLink:          "No Tailscale sign-in link came. Try askorus-agent login in a terminal.",
 		autostartFailed:      "Start at sign-in could not be changed. Try askorus-agent autostart in a terminal.",
 		failed:               "That did not work. agent.log in the logs folder says why.",
+		started:              "Askorus is running. Phones can use this PC.",
 	},
 }
 
@@ -111,6 +114,9 @@ const (
 	NoteNoLoginLink          = "no-login-link"
 	NoteAutostartFailed      = "autostart-failed"
 	NoteFailed               = "failed"
+	// NoteStarted is said when the agent was started from Explorer or the
+	// Start menu and its setup is done (part 29).
+	NoteStarted = "started"
 )
 
 // Note is the balloon of kind in lang; arg fills a version where the kind
@@ -137,6 +143,8 @@ func Note(lang, kind, arg string) Notice {
 		text = w.noLoginLink
 	case NoteAutostartFailed:
 		text = w.autostartFailed
+	case NoteStarted:
+		text = w.started
 	default:
 		text = w.failed
 	}
