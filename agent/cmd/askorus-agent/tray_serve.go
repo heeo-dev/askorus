@@ -20,6 +20,7 @@ import (
 	"github.com/heeo-dev/askorus/agent/internal/core"
 	"github.com/heeo-dev/askorus/agent/internal/devices"
 	"github.com/heeo-dev/askorus/agent/internal/pairing"
+	"github.com/heeo-dev/askorus/agent/internal/proc"
 	"github.com/heeo-dev/askorus/agent/internal/tray"
 	"github.com/heeo-dev/askorus/agent/internal/tsnode"
 	"github.com/heeo-dev/askorus/agent/internal/update"
@@ -49,8 +50,26 @@ type trayDeps struct {
 	work     api.Work
 	quit     func()
 
-	mu  sync.Mutex
-	ais []tray.AI
+	mu     sync.Mutex
+	ais    []tray.AI
+	logins map[string]bool // AIs whose sign-in window is open (ailogin.go)
+	// again asks watchAIs to read the AIs now.
+	again chan struct{}
+
+	// toldMu guards the two below (tray_notify.go).
+	toldMu sync.Mutex
+	// unsaved are balloons the icon showed whose record was not written:
+	// written the next time, never shown again for it.
+	unsaved map[string]toldEntry
+	sendN   uint64
+}
+
+// readAIsSoon has watchAIs read the AIs' states now.
+func (d *trayDeps) readAIsSoon() {
+	select {
+	case d.again <- struct{}{}:
+	default:
+	}
 }
 
 // startTray runs the icon until ctx ends; wait on the host before the
@@ -67,6 +86,8 @@ func startTray(ctx context.Context, d *trayDeps) *trayHost {
 	h.spawn = func() (trayChild, error) { return startTrayProcess(d.logger, headless) }
 	h.snapshot = d.snapshot
 	h.act = d.actions().act
+	h.due = d.due
+	d.again = make(chan struct{}, 1)
 	go d.watchAIs(ctx)
 	// Another program (askorus-agent tray show; the exe opened again, PR-5)
 	// asks for the setup window through a named event of this session.
@@ -84,6 +105,7 @@ var trayAIEvery = time.Minute
 // seconds (the CLIs' own status commands), so the snapshot never waits.
 func (d *trayDeps) watchAIs(ctx context.Context) {
 	for {
+		d.refind()
 		var ais []tray.AI
 		for _, a := range d.adapters {
 			c, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -100,6 +122,23 @@ func (d *trayDeps) watchAIs(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-time.After(trayAIEvery):
+		case <-d.again:
+		}
+	}
+}
+
+// refind has the adapters look again for an AI not found before, with
+// the PATH an installer may have changed meanwhile (#89 review): the asks
+// use the same adapters, so they find it too.
+func (d *trayDeps) refind() {
+	// A test agent keeps the PATH its test gave it: the PC's own would
+	// find the real AIs.
+	if os.Getenv(noNodeEnv) != "1" {
+		proc.RefreshPath()
+	}
+	for _, a := range d.adapters {
+		if r, ok := a.(core.Refinder); ok && r.Refind() && d.logger != nil {
+			d.logger.Info("tray: an AI's program is found again", "agent", a.Agent())
 		}
 	}
 }
@@ -116,6 +155,9 @@ func trayAI(info core.AdapterInfo) tray.AI {
 		return tray.AI{}
 	}
 	ai := tray.AI{ID: info.Agent, Name: displayName(info.Agent), State: tray.AIReady}
+	if t, err := time.Parse(time.RFC3339, info.LoginExpiresAt); err == nil {
+		ai.LoginEnds = t
+	}
 	if !info.Available {
 		ai.State = tray.AIMissing
 		return ai
@@ -188,7 +230,15 @@ type trayWork struct {
 	updateWhy func() string
 	check     func(ctx context.Context) (update.Found, error)
 	start     func(version string) error
-	quit      func()
+	// aiLogin starts an AI's own sign-in in a window of its own.
+	aiLogin func(id string) error
+	// readAIs has the AIs looked for and read again now.
+	readAIs func()
+	// reserve marks the balloon of key as being sent, the same mark the
+	// balloons told by themselves take (tray_notify.go): false when it is
+	// on its way already. answer takes the icon's answer.
+	reserve func(key string) (ok bool, answer func(shown bool))
+	quit    func()
 }
 
 // errNoSuchDevice is a revoke of an id the agent has no device for.
@@ -214,9 +264,12 @@ func (d *trayDeps) actions() trayWork {
 			}
 			return updateWhy(cfg)
 		},
-		check: func(ctx context.Context) (update.Found, error) { return d.updater.checker.Check(ctx, true) },
-		start: func(v string) error { return d.updater.StartFromPC(v, d.work) },
-		quit:  d.quit,
+		check:   func(ctx context.Context) (update.Found, error) { return d.updater.checker.Check(ctx, true) },
+		start:   func(v string) error { return d.updater.StartFromPC(v, d.work) },
+		aiLogin: d.aiLogin,
+		readAIs: d.readAIsSoon,
+		reserve: d.reserve,
+		quit:    d.quit,
 	}
 }
 
@@ -289,7 +342,18 @@ func (w trayWork) act(h *trayHost, r tray.Request) {
 		case err != nil:
 			h.note(tray.NoteCheckFailed, "")
 		case f.Newer:
-			h.note(tray.NoteNewer, f.Latest)
+			// The same mark as the balloon of its own (#89 third review):
+			// one on its way is not doubled, and once the icon showed this
+			// one the version is not told again by itself.
+			var answer func(bool)
+			if w.reserve != nil {
+				ok, a := w.reserve(tray.NewerKey(f.Latest))
+				if !ok {
+					break // the same balloon is on its way
+				}
+				answer = a
+			}
+			h.noteThen(tray.NoteNewer, f.Latest, answer)
 		default:
 			h.note(tray.NoteUpToDate, f.Current)
 		}
@@ -306,10 +370,20 @@ func (w trayWork) act(h *trayHost, r tray.Request) {
 		default:
 			h.note(tray.NoteUpdateRefused, "")
 		}
+	case tray.DoAILogin:
+		switch err = w.aiLogin(r.Arg); {
+		case err == nil, errors.Is(err, errAILoginOpen), errors.Is(err, errAISignedIn):
+			// Open already, or signed in meanwhile: the window shows it.
+		default:
+			h.note(tray.NoteAILoginFailed, "")
+		}
+	case tray.DoAIRead:
+		if w.readAIs != nil {
+			w.readAIs()
+		}
 	case tray.DoQuit:
 		w.quit()
 	default:
-		// ai-login comes with the setup window's AI step (PR-6).
 		err = errTrayRefused
 	}
 	trayLog(w.logger, r, err)

@@ -282,6 +282,18 @@ func (u *phoneUpdater) run(o updateOrigin, cfg config.Config, exe string, f upda
 // With no update under way, it also removes what one the PC lost left: the
 // lock, and a new program it was downloading (askorus-agent.new), which
 // would otherwise stay until the next update.
+// settleThenSync settles the last update's record and only then starts
+// shell-sync: shell-sync takes the update's locks, and while it held them
+// settleProgress would take the update for one under way and leave its
+// record as Finishing (#88 review).
+func settleThenSync(dir string, logger interface{ Warn(string, ...any) }) {
+	settleProgress(dir)
+	shellSyncStart(logger)
+}
+
+// shellSyncStart is shellSyncLater; tests hold the locks in its place.
+var shellSyncStart = shellSyncLater
+
 func settleProgress(dir string) {
 	// An update by an agent before 0.7.0 holds only the agent folder's
 	// lock, one by this version both (changeLocks, #88 review).

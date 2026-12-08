@@ -13,6 +13,10 @@ type Item struct {
 	// Local is what the icon does itself (one of the Local values); "" when
 	// the item asks the agent (Request) or does nothing.
 	Local string
+	// Arg is what a Local item acts on: an AI's id (one of AIIDs) for
+	// LocalInstallPage and LocalCopyInstall. The page and the command
+	// themselves are fixed in this package (InstallPage, InstallCommand).
+	Arg string
 	// Request is what the icon sends the agent when the item is chosen; nil
 	// for a Local item. Items whose request changes something the person
 	// may regret (sign out, disconnect, update, quit) are asked about first:
@@ -26,6 +30,11 @@ const (
 	LocalOpenSetup = "open-setup" // the setup window
 	LocalOpenLogs  = "open-logs"  // the logs folder, in Explorer
 	LocalAbout     = "about"      // the About window
+	// An AI's official install page, opened in the browser, and its
+	// official install command, copied (decision N): the icon runs no
+	// installer.
+	LocalInstallPage = "install-page"
+	LocalCopyInstall = "copy-install"
 )
 
 // Menu is the icon's menu for s, top to bottom (part 29). There is no

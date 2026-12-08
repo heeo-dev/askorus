@@ -198,7 +198,7 @@ ol { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; max-width: 120ch; 
 
   <section class="card">
     <h2>작업표시줄 아이콘 · Taskbar icon (PC 에이전트, Windows, #59)</h2>
-    <p class="note" style="margin:0 0 10px">앱이 아니라 PC 에이전트의 화면입니다. 2026-12-07 정함, 버전 0.7.0 예정. 에이전트가 돌면 알림 영역에 아이콘이 있고, 끝내면 아이콘도 사라집니다(다시 켜기는 시작 메뉴의 Askorus). 상태: 연결됨 · 확인 필요(노란 점) · 업데이트 있음(파란 점) · 업데이트 중(회색 점). 언어는 Windows 표시 언어를 따릅니다(한국어, 아니면 영어). 짝 맺기는 아이콘에서 하지 않습니다: 폰이 요청하면 PC 화면에 묻는 창이 뜹니다(#58). 설계: phase1-plan 29절.</p>
+    <p class="note" style="margin:0 0 10px">앱이 아니라 PC 에이전트의 화면입니다. 2026-12-07 정함, 버전 0.7.0 예정. 에이전트가 돌면 알림 영역에 아이콘이 있고, 끝내면 아이콘도 사라집니다(다시 켜기는 시작 메뉴의 Askorus). 상태: 연결됨 · 확인 필요(노란 점) · 업데이트 있음(파란 점) · 업데이트 중(회색 점). 언어는 Windows 표시 언어를 따릅니다(한국어, 아니면 영어). 짝 맺기는 아이콘에서 하지 않습니다: 폰이 요청하면 PC 화면에 묻는 창이 뜹니다(#58). 아이콘 풍선은 같은 일에 한 번: Tailscale 로그인이 끝나기 7일 전과 1일 전, AI 로그인이 곧 끝남·끝남, 짝 맺기 요청, 새 버전(버전마다), 업데이트함·되돌림. 설계: phase1-plan 29절.</p>
     <div class="tablewrap">
       <table>
         <thead><tr><th>자리</th><th>한국어</th><th>영어</th><th style="width:100%">하는 일</th></tr></thead>
@@ -212,7 +212,7 @@ ol { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; max-width: 120ch; 
           <tr><td class="where">메뉴</td><td class="pick">기록 폴더 열기</td><td class="en2">Open logs folder</td><td>탐색기로 엶</td></tr>
           <tr><td class="where">메뉴</td><td class="pick">정보</td><td class="en2">About</td><td>버전, 공식 제품이 아님, 라이선스, GitHub, 문의, 업데이트를 끄는 법</td></tr>
           <tr><td class="where">메뉴</td><td class="pick">끝내기</td><td class="en2">Quit</td><td>"폰에서 이 PC에 연결할 수 없게 됩니다"를 묻고 에이전트를 끔. 아이콘도 사라짐</td></tr>
-          <tr><td class="where">창</td><td class="pick">설정 도우미</td><td class="en2">Setup</td><td>네 단계 체크리스트(✓ / ! / ○, 단계마다 단추 하나): 에이전트 · Tailscale([로그인]) · AI(Claude Code, Codex, OpenCode, Antigravity마다 없음 / 로그인 필요 / 준비됨, [로그인] <span class="en">Sign in</span>은 그 AI의 로그인을 새 창에서 엶, 없으면 [설치 안내] <span class="en">How to install</span>는 공식 페이지와 명령 복사) · 폰(Google Play 링크와 "폰의 Askorus 앱에서 이 PC를 누르세요")</td></tr>
+          <tr><td class="where">창</td><td class="pick">설정 도우미</td><td class="en2">Setup</td><td>네 단계 체크리스트(✓ / ! / ○, 단계마다 단추 하나): 에이전트 · Tailscale([로그인]) · AI(Claude Code, Codex, OpenCode, Antigravity 한 줄씩 없음 / 로그인 필요 / 준비됨. [로그인] <span class="en">Sign in</span>은 그 AI의 로그인 명령을 새 콘솔 창에서 엶, Antigravity는 단추 없이 'agy를 한 번 실행해 Google 계정으로 로그인' 안내만. 없으면 [설치 페이지] <span class="en">Install page</span>(공식 페이지를 브라우저로)와, Claude Code · Codex는 [설치 명령 복사] <span class="en">Copy install command</span>. 설치는 사람이 함) · 폰(Google Play 링크와 "폰의 Askorus 앱에서 이 PC를 누르세요")</td></tr>
           <tr><td class="where">창</td><td class="pick">설치</td><td class="en2">Install</td><td>받은 exe를 처음 눌렀을 때: 로그인할 때 켜기 <span class="en">Start at sign-in</span>, 터미널에서 쓰기(PATH) <span class="en">Use from a terminal (PATH)</span>, 둘 다 기본 켬 · [설치] [취소] <span class="en">Install · Cancel</span>. 이미 설치된 PC에서는 덮어쓰지 않고 설치본을 엶</td></tr>
           <tr><td class="where">Windows</td><td class="pick">설정 › 앱 › Askorus 제거</td><td class="en2">Settings › Apps › Uninstall</td><td>확인 창, 설정·짝 맺은 폰·Tailscale 로그인까지 지우기는 기본 끔</td></tr>
         </tbody>

@@ -176,7 +176,7 @@ var (
 	agentFiles = []string{
 		pidFile, devices.FileName, hidden.FileName, oldJudgeSchemaFile, core.SynthSchemaFile, core.RefineSchemaFile,
 		"pairing.json", "pairing-request.json", "pairing-decision.json", "pairing-result.json", "pairing-alive",
-		"pairing-used.json", "pairing-qr.png", nodeFile, nodeRequestFile, trayStoppedFile,
+		"pairing-used.json", "pairing-qr.png", nodeFile, nodeRequestFile, trayStoppedFile, trayToldFile, trayToldLock,
 		"update.json", "update-progress.json", "update.lock", "update.lock.take",
 	}
 	agentFolders = []string{"logs", nodeDir, "uploads", "made", "test-tray"}

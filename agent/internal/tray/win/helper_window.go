@@ -222,6 +222,7 @@ func (ic *Icon) showHelper() {
 	}
 	h := &helper{ic: ic, hwnd: hwnd}
 	ic.helper = h
+	ic.out.send(tray.Request{Do: tray.DoAIRead}) // the AIs as they are now
 	h.build()
 	user("ShowWindow", hwnd, swShowNormal)
 	user("SetForegroundWindow", hwnd)
@@ -369,6 +370,9 @@ func (ic *Icon) helperProc(hw, m, w, l uintptr) uintptr {
 			return 0
 		}
 		h.restoreFocus()
+		// Shown again: an AI may have been installed or signed in to
+		// meanwhile, so the agent looks (#89 review).
+		h.ic.out.send(tray.Request{Do: tray.DoAIRead})
 		return 0
 	case wmCtlColorStatic:
 		col := user("GetSysColor", colorWindowText)

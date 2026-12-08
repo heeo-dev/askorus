@@ -63,7 +63,7 @@ func TestHelperDone(t *testing.T) {
 	if n := step(v, StepTailscale).Note; !strings.Contains(n, "someone@example.com") {
 		t.Errorf("tailscale note %q", n)
 	}
-	if n := step(v, StepAI).Note; n != "Ready: Claude Code" {
+	if n := step(v, StepAI).Note; n != "1 ready. One is enough to ask from your phone." {
 		t.Errorf("ai note %q", n)
 	}
 	if v.NoDevices != "" || len(v.Devices) != 2 {
@@ -88,8 +88,11 @@ func TestHelperNeedsAttention(t *testing.T) {
 	if ts := step(v, StepTailscale); ts.Mark != MarkTodo || ts.Button != nil || !strings.Contains(ts.Note, "ends on") {
 		t.Errorf("tailscale %+v", ts)
 	}
-	if ai := step(v, StepAI); ai.Mark != MarkTodo || !strings.Contains(ai.Note, "Claude Code sign-in ends soon") {
+	if ai := step(v, StepAI); ai.Mark != MarkTodo || !strings.Contains(ai.Note, "1 ready") {
 		t.Errorf("ai %+v", ai)
+	}
+	if c := v.AIs[0]; c.ID != "claude" || c.Mark != MarkTodo || !strings.Contains(c.Note, "ends soon") || len(c.Buttons) != 1 {
+		t.Errorf("claude %+v", c)
 	}
 	if p := step(v, StepPhone); p.Mark != MarkTodo || p.Button != nil || !strings.Contains(p.Note, "waits to pair") {
 		t.Errorf("phone %+v", p)
@@ -107,12 +110,17 @@ func TestHelperNeverPairs(t *testing.T) {
 				for _, asks := range []bool{false, true} {
 					s := helperSnap(lang)
 					s.Tailnet.SignedIn, s.Devices, s.PairAsks = signed, devs, asks
-					snaps = append(snaps, s)
+					for _, st := range []string{AIMissing, AISignedOut, AIExpiring, AIReady} {
+						for _, id := range AIIDs {
+							s.AIs = append(s.AIs[:0:0], AI{ID: id, State: st})
+							snaps = append(snaps, s)
+						}
+					}
 				}
 			}
 		}
 	}
-	allowed := map[string]bool{DoAutostart: true, DoTailscaleLogin: true, DoRevoke: true}
+	allowed := map[string]bool{DoAutostart: true, DoTailscaleLogin: true, DoRevoke: true, DoAILogin: true}
 	for _, s := range snaps {
 		v := Helper(s)
 		var items []Item
@@ -123,6 +131,18 @@ func TestHelperNeverPairs(t *testing.T) {
 		}
 		for _, d := range v.Devices {
 			items = append(items, d.Button)
+		}
+		for _, a := range v.AIs {
+			for _, b := range a.Buttons {
+				if b.Local != "" {
+					// The AI step's own: an official page or command, by the AI's id.
+					if b.Request != nil || (b.Local != LocalInstallPage && b.Local != LocalCopyInstall) || b.Arg != a.ID {
+						t.Fatalf("button %+v", b)
+					}
+					continue
+				}
+				items = append(items, b)
+			}
 		}
 		for _, it := range items {
 			if it.Request == nil || !allowed[it.Request.Do] || it.Local != "" {

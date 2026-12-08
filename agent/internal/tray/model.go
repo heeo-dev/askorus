@@ -52,6 +52,8 @@ type AI struct {
 	ID    string `json:"id"`    // one of AIIDs
 	Name  string `json:"name"`  // shown, such as "Claude Code"
 	State string `json:"state"` // AIMissing, AISignedOut, AIExpiring or AIReady
+	// LoginEnds is when its sign-in ends, when the AI says (zero otherwise).
+	LoginEnds time.Time `json:"loginEnds,omitzero"`
 }
 
 // The states of an AI.

@@ -193,7 +193,8 @@ func (a *Adapter) askFolder(folder string) (string, error) {
 
 // Ask answers one question (core.Asker).
 func (a *Adapter) Ask(ctx context.Context, req core.AskRequest) (core.AskResult, error) {
-	if a.exeErr != nil {
+	exe, exeErr := a.found.Get() // one lookup for the whole ask (#89 second review)
+	if exeErr != nil {
 		return core.AskResult{}, core.Fail(core.ErrCodeAgentUnavailable, "agy was not found")
 	}
 	tier, ok := a.AskTiers()[req.Tier]
@@ -212,17 +213,17 @@ func (a *Adapter) Ask(ctx context.Context, req core.AskRequest) (core.AskResult,
 	if err := askCheck(model, effort); err != nil {
 		return core.AskResult{}, err // the agent's own check: no model is left out for it
 	}
-	out, err := a.ask(ctx, req, model, effort)
+	out, err := a.ask(ctx, exe, req, model, effort)
 	if core.ErrorCode(err) == core.ErrCodeBadModel && a.follow.Refuse(model) {
 		// A newer model agy did not take: once more with the shipped one,
 		// and the newer one is left out until the next list (#64).
-		out, err = a.ask(ctx, req, a.follow.Base(model), effort)
+		out, err = a.ask(ctx, exe, req, a.follow.Base(model), effort)
 	}
 	return out, err
 }
 
 // ask runs one ask with model and effort.
-func (a *Adapter) ask(ctx context.Context, req core.AskRequest, model, effort string) (core.AskResult, error) {
+func (a *Adapter) ask(ctx context.Context, exe string, req core.AskRequest, model, effort string) (core.AskResult, error) {
 	switch {
 	case !modelRe.MatchString(model):
 		return core.AskResult{}, core.Fail(core.ErrCodeBadModel, model)
@@ -294,7 +295,7 @@ func (a *Adapter) ask(ctx context.Context, req core.AskRequest, model, effort st
 	if err := checkArgs(args); err != nil {
 		return core.AskResult{}, core.Fail(core.ErrCodeBadModel, m)
 	}
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: dir, Args: args, Stdin: stdinMessage(prompt)})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: exe, Dir: dir, Args: args, Stdin: stdinMessage(prompt)})
 	switch {
 	case errors.Is(err, proc.ErrTimeout):
 		// The output so far says whether agy was waiting to try again (its

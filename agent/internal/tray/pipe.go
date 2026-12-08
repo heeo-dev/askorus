@@ -25,6 +25,10 @@ type ToIcon struct {
 	State  *Snapshot `json:"state,omitempty"`
 	Notice *Notice   `json:"notice,omitempty"`
 	URL    string    `json:"url,omitempty"`
+	// ID asks the icon to say DoShown with it once Windows took the
+	// balloon (TypeNotify): only then is it put in the record of what was
+	// told (#89 second review).
+	ID string `json:"id,omitempty"`
 }
 
 // The types of ToIcon.
@@ -78,6 +82,8 @@ const (
 	DoUpdateCheck     = "update-check"     // ask GitHub now (decision A)
 	DoUpdateStart     = "update-start"     // Arg: the version the icon showed (decision B)
 	DoAILogin         = "ai-login"         // Arg: one of AIIDs; its sign-in in a window of its own (decision N)
+	DoAIRead          = "ai-read"          // the setup window is shown: look for the AIs and read them now
+	DoShown           = "notice-shown"     // Arg: a balloon's ID; Windows took it
 	DoQuit            = "quit"             // stop the agent (decision K)
 )
 
@@ -87,6 +93,7 @@ var AIIDs = []string{"claude", "codex", "opencode", "agy"}
 var (
 	deviceID = regexp.MustCompile(`^[0-9a-f]{1,64}$`)
 	release  = regexp.MustCompile(`^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$`)
+	noticeID = regexp.MustCompile(`^[0-9]{1,19}$`)
 )
 
 // ErrBadRequest is a request the agent does not take.
@@ -96,7 +103,7 @@ var ErrBadRequest = errors.New("not a request the agent takes")
 func (r Request) Check() error {
 	bad := func(why string) error { return fmt.Errorf("%w: %s %q: %s", ErrBadRequest, r.Do, r.Arg, why) }
 	switch r.Do {
-	case DoTailscaleLogin, DoTailscaleLogout, DoUpdateCheck, DoQuit:
+	case DoTailscaleLogin, DoTailscaleLogout, DoUpdateCheck, DoAIRead, DoQuit:
 		if r.Arg != "" {
 			return bad("takes nothing")
 		}
@@ -115,6 +122,10 @@ func (r Request) Check() error {
 	case DoAILogin:
 		if !slices.Contains(AIIDs, r.Arg) {
 			return bad("not an AI the agent asks")
+		}
+	case DoShown:
+		if !noticeID.MatchString(r.Arg) {
+			return bad("not a balloon's id")
 		}
 	default:
 		return bad("unknown")

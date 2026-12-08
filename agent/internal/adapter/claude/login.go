@@ -69,10 +69,10 @@ func parseAuthStatus(out []byte) loginState {
 // runLoginCheck asks claude. A signed-out claude may end with a non-zero
 // exit code and still print the JSON, so the output is read either way.
 func (a *Adapter) runLoginCheck(ctx context.Context) loginState {
-	if a.runner == nil {
+	if a.run() == nil {
 		return loginState{}
 	}
-	res, _ := a.runner.RunFor(ctx, loginTimeout, "", "auth", "status", "--json")
+	res, _ := a.run().RunFor(ctx, loginTimeout, "", "auth", "status", "--json")
 	return parseAuthStatus(res.Stdout)
 }
 

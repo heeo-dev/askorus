@@ -48,13 +48,15 @@ func readLoginStatus(res proc.Result) loginState {
 	return loginState{}
 }
 
-func (a *Adapter) runLoginCheck(ctx context.Context) loginState {
-	if a.exeErr != nil {
+// runLoginCheck runs exe, the program the caller found for its whole call
+// (#89 third review).
+func (a *Adapter) runLoginCheck(ctx context.Context, exe string) loginState {
+	if exe == "" {
 		return loginState{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: filepath.Dir(a.exe), Args: []string{"login", "status"}})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: exe, Dir: filepath.Dir(exe), Args: []string{"login", "status"}})
 	if err != nil {
 		return loginState{}
 	}
@@ -62,13 +64,14 @@ func (a *Adapter) runLoginCheck(ctx context.Context) loginState {
 }
 
 // cachedLogin returns the sign-in state, at most loginTTL old.
-func (a *Adapter) cachedLogin(ctx context.Context) loginState {
+// exe is the program the caller found, run when the state is not kept.
+func (a *Adapter) cachedLogin(ctx context.Context, exe string) loginState {
 	a.loginMu.Lock()
 	defer a.loginMu.Unlock()
 	if !a.loginAt.IsZero() && time.Since(a.loginAt) < loginTTL {
 		return a.login
 	}
-	check := a.runLoginCheck
+	check := func(ctx context.Context) loginState { return a.runLoginCheck(ctx, exe) }
 	if a.loginCheck != nil {
 		check = a.loginCheck
 	}
@@ -84,8 +87,8 @@ func (a *Adapter) forgetLogin() {
 	a.loginMu.Unlock()
 }
 
-func (a *Adapter) loginNotices(ctx context.Context, info *core.AdapterInfo) {
-	if st := a.cachedLogin(ctx); st.known && !st.signedIn {
+func (a *Adapter) loginNotices(ctx context.Context, exe string, info *core.AdapterInfo) {
+	if st := a.cachedLogin(ctx, exe); st.known && !st.signedIn {
 		info.Notices = append(info.Notices, NoticeSignedOut)
 	}
 }

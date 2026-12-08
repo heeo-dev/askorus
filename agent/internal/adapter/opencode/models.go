@@ -46,13 +46,14 @@ func listedModels(out []byte) []core.ListedModel {
 // listModels runs the list in opencode's own folder, as the sign-in
 // check does.
 func (a *Adapter) listModels(ctx context.Context) ([]core.ListedModel, error) {
-	if a.exeErr != nil {
-		return nil, a.exeErr
+	exe, exeErr := a.found.Get() // one lookup for the whole call (#89 second review)
+	if exeErr != nil {
+		return nil, exeErr
 	}
 	ctx, cancel := context.WithTimeout(ctx, modelsTimeout)
 	defer cancel()
-	dir := filepath.Dir(a.exe)
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: dir, Args: modelsArgs, Env: map[string]string{"PWD": dir}})
+	dir := filepath.Dir(exe)
+	res, err := proc.Run(ctx, proc.Cmd{Exe: exe, Dir: dir, Args: modelsArgs, Env: map[string]string{"PWD": dir}})
 	if err != nil || res.ExitCode != 0 {
 		return nil, err
 	}

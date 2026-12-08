@@ -222,7 +222,7 @@ func TestSetupStops(t *testing.T) {
 		"temporary":     {func(f *fakeSetup) { f.dir = filepath.Join(os.TempDir(), "x") }, "looks temporary", nil},
 		"no AI at all": {func(f *fakeSetup) {
 			f.claude.Available, f.others = false, []namedInfo{{name: "Codex"}, {name: "OpenCode"}}
-		}, "Claude Code, Codex or OpenCode", []string{"path on"}},
+		}, "Claude Code, Codex, OpenCode or Antigravity", []string{"path on"}},
 		"elevated svc": {func(f *fakeSetup) { f.claude.Notices = []string{claude.NoticeServiceElevated} }, "claude daemon stop --any", []string{"path on"}},
 		// The person did not sign in (closed the window, or the wait ran
 		// out): setup stops before pairing, which could not work yet.

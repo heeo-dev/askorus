@@ -44,7 +44,7 @@ func (a *Adapter) pictureRoot() string {
 // out (core.PictureMaker). The pictures are PNG today; the other types are
 // taken too, by their first bytes.
 func (a *Adapter) Makes() *core.MakesInfo {
-	if a.exeErr != nil || a.pictureRoot() == "" {
+	if a.found.Err() != nil || a.pictureRoot() == "" {
 		return nil
 	}
 	a.loginMu.Lock()

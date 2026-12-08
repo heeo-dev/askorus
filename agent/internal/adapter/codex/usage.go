@@ -50,10 +50,11 @@ func (a *Adapter) Usage(ctx context.Context) []core.UsageGroup { return a.readUs
 
 // readUsage runs the server in an empty folder of its own.
 func (a *Adapter) readUsage(ctx context.Context) []core.UsageGroup {
-	if a.exeErr != nil {
+	exe, exeErr := a.found.Get() // one lookup for the whole call (#89 second review)
+	if exeErr != nil {
 		return nil
 	}
-	if st := a.cachedLogin(ctx); !st.signedIn {
+	if st := a.cachedLogin(ctx, exe); !st.signedIn {
 		return nil
 	}
 	dir, err := os.MkdirTemp("", "askorus-codex-usage-")
@@ -63,7 +64,7 @@ func (a *Adapter) readUsage(ctx context.Context) []core.UsageGroup {
 	defer os.RemoveAll(dir)
 	ctx, cancel := context.WithTimeout(ctx, usageTimeout)
 	defer cancel()
-	res, err := proc.RunUntil(ctx, proc.Cmd{Exe: a.exe, Dir: dir, Args: usageArgs(), Stdin: usageLines}, usageAnswered)
+	res, err := proc.RunUntil(ctx, proc.Cmd{Exe: exe, Dir: dir, Args: usageArgs(), Stdin: usageLines}, usageAnswered)
 	if err != nil {
 		return nil
 	}

@@ -168,12 +168,13 @@ func listedModels(out []byte) []core.ListedModel {
 
 // listModels runs the list in agy's own folder.
 func (a *Adapter) listModels(ctx context.Context) ([]core.ListedModel, error) {
-	if a.exeErr != nil {
-		return nil, a.exeErr
+	exe, exeErr := a.found.Get() // one lookup for the whole call (#89 second review)
+	if exeErr != nil {
+		return nil, exeErr
 	}
 	ctx, cancel := context.WithTimeout(ctx, modelsTimeout)
 	defer cancel()
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: filepath.Dir(a.exe), Args: modelsArgs})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: exe, Dir: filepath.Dir(exe), Args: modelsArgs})
 	if err != nil || res.ExitCode != 0 {
 		return nil, err
 	}

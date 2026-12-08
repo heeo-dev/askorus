@@ -104,9 +104,9 @@ type Options struct {
 
 // Adapter implements core.Adapter and core.Asker for OpenCode.
 type Adapter struct {
-	exe    string
-	exeErr error
-	tiers  map[string]core.AskModel
+	// found is the program, looked for again on Refind (#89 review).
+	found *proc.Found
+	tiers map[string]core.AskModel
 
 	mu      sync.Mutex
 	version string
@@ -132,7 +132,7 @@ type Adapter struct {
 // New finds opencode. A missing opencode is not an error: /v1/info says so.
 func New(o Options) *Adapter {
 	a := &Adapter{tiers: o.Tiers}
-	a.exe, a.exeErr = findExe(o.Path)
+	a.found = proc.NewFound(func() (string, error) { return findExe(o.Path) })
 	a.usage = &core.UsageCache{TTL: usageTTL, Read: a.readUsage}
 	a.follow = &core.Follower{Lines: lines}
 	if o.Follow {
@@ -172,17 +172,32 @@ func findExe(override string) (string, error) {
 // Agent returns "opencode".
 func (a *Adapter) Agent() string { return Name }
 
+// Refind looks for the program again when it was not found or is gone,
+// and reports whether that changed anything (core.Refinder).
+func (a *Adapter) Refind() bool { return a.found.Again() }
+
+// LoginCommand is opencode's own sign-in, for the setup window's AI step
+// (#59): the real opencode.exe and `auth login`, nothing else.
+func (a *Adapter) LoginCommand() (string, []string, error) {
+	exe, err := a.found.Get()
+	if err != nil {
+		return "", nil, err
+	}
+	return exe, []string{"auth", "login"}, nil
+}
+
 // Info reports the version and whether the providers of the tier models
 // are signed in (login.go); asking is the only capability for now.
 func (a *Adapter) Info(ctx context.Context) core.AdapterInfo {
 	info := core.AdapterInfo{Agent: Name, Capabilities: []core.Capability{}}
+	exe, exeErr := a.found.Get() // one lookup for the whole call (#89 second review)
 	switch {
-	case errors.Is(a.exeErr, proc.ErrScript):
+	case errors.Is(exeErr, proc.ErrScript):
 		info.Notices = append(info.Notices, NoticeScriptOnly)
-	case a.exeErr != nil:
+	case exeErr != nil:
 		info.Notices = append(info.Notices, NoticeNotFound)
 	default:
-		if v, err := a.cachedVersion(ctx); err != nil {
+		if v, err := a.cachedVersion(ctx, exe); err != nil {
 			info.Notices = append(info.Notices, NoticeVersionFailed)
 		} else {
 			info.Version, info.Available = v, true
@@ -197,7 +212,7 @@ func (a *Adapter) Info(ctx context.Context) core.AdapterInfo {
 
 var versionRe = regexp.MustCompile(`\d+\.\d+\.\d+`)
 
-func (a *Adapter) cachedVersion(ctx context.Context) (string, error) {
+func (a *Adapter) cachedVersion(ctx context.Context, exe string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.verAt.IsZero() && time.Since(a.verAt) < versionTTL {
@@ -208,7 +223,7 @@ func (a *Adapter) cachedVersion(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	a.version, a.verErr = "", nil
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: filepath.Dir(a.exe), Args: []string{"--version"}})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: exe, Dir: filepath.Dir(exe), Args: []string{"--version"}})
 	switch v := versionRe.Find(res.Stdout); {
 	case err != nil:
 		a.verErr = err
@@ -363,7 +378,8 @@ func env(folder string) map[string]string {
 
 // Ask answers one question with opencode run (core.Asker).
 func (a *Adapter) Ask(ctx context.Context, req core.AskRequest) (core.AskResult, error) {
-	if a.exeErr != nil {
+	exe, exeErr := a.found.Get() // one lookup for the whole ask (#89 second review)
+	if exeErr != nil {
 		return core.AskResult{}, core.Fail(core.ErrCodeAgentUnavailable, "opencode was not found")
 	}
 	tier, ok := a.AskTiers()[req.Tier]
@@ -380,19 +396,19 @@ func (a *Adapter) Ask(ctx context.Context, req core.AskRequest) (core.AskResult,
 	if err := askCheck(model, effort); err != nil {
 		return core.AskResult{}, err // the agent's own check: no model is left out for it
 	}
-	out, err := a.ask(ctx, req, model, effort)
+	out, err := a.ask(ctx, exe, req, model, effort)
 	if base, variant := splitVariant(model); refused(err) && a.follow.Refuse(base) {
 		// A newer model, or its variant, that OpenCode did not take: once
 		// more with the shipped one (a variant named in the model kept), and
 		// the newer one is left out until the next list (#64).
-		out, err = a.ask(ctx, req, a.follow.Base(base)+variant, effort)
+		out, err = a.ask(ctx, exe, req, a.follow.Base(base)+variant, effort)
 	}
 	return out, err
 }
 
 // ask runs one ask with model (without its variant, or with one when
 // effort is "") and effort.
-func (a *Adapter) ask(ctx context.Context, req core.AskRequest, model, effort string) (core.AskResult, error) {
+func (a *Adapter) ask(ctx context.Context, exe string, req core.AskRequest, model, effort string) (core.AskResult, error) {
 	switch {
 	case effort != "" && !variantRe.MatchString(effort):
 		return core.AskResult{}, core.Fail(core.ErrCodeBadModel, "variant "+effort)
@@ -406,7 +422,7 @@ func (a *Adapter) ask(ctx context.Context, req core.AskRequest, model, effort st
 		// --session with an unknown id quietly starts an empty session
 		// under that id, losing the conversation; and only asks may be
 		// carried on here. So the session must be one of the ask folder's.
-		if err := a.checkSession(ctx, req.Folder, req.Resume); err != nil {
+		if err := a.checkSession(ctx, exe, req.Folder, req.Resume); err != nil {
 			return core.AskResult{}, err
 		}
 	}
@@ -429,14 +445,14 @@ func (a *Adapter) ask(ctx context.Context, req core.AskRequest, model, effort st
 	if err := checkArgs(args); err != nil {
 		return core.AskResult{}, err
 	}
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: req.Folder, Args: args, Env: env(req.Folder), Stdin: req.Prompt})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: exe, Dir: req.Folder, Args: args, Env: env(req.Folder), Stdin: req.Prompt})
 	if err := runError(err); err != nil {
 		// A new conversation cut off (a timeout, a failure) is deleted: left
 		// half done, OpenCode's own service later tries to carry it on and
 		// fails without the ask agent (11-06, "Agent not found"). A carried
 		// on one keeps its earlier turns.
 		if req.Resume == "" {
-			a.dropSession(ctx, req.Folder, sessionOf(res.Stdout))
+			a.dropSession(ctx, exe, req.Folder, sessionOf(res.Stdout))
 		}
 		return core.AskResult{}, err
 	}
@@ -445,7 +461,7 @@ func (a *Adapter) ask(ctx context.Context, req core.AskRequest, model, effort st
 	if req.OneOff || (perr != nil && req.Resume == "") {
 		// A debate turn keeps no conversation (11-06); a new one that
 		// failed (an error event, no answer) is cut off like a timeout.
-		a.dropSession(ctx, req.Folder, firstNonEmpty(out.SessionID, sessionOf(res.Stdout)))
+		a.dropSession(ctx, exe, req.Folder, firstNonEmpty(out.SessionID, sessionOf(res.Stdout)))
 		out.SessionID = ""
 	}
 	return out, perr
@@ -467,7 +483,7 @@ func sessionOf(stdout []byte) string {
 
 // dropSession deletes one conversation this adapter's run made in folder,
 // best effort and bounded, also after ctx ended (a timed-out ask).
-func (a *Adapter) dropSession(ctx context.Context, folder, id string) {
+func (a *Adapter) dropSession(ctx context.Context, exe, folder, id string) {
 	if id == "" {
 		return
 	}
@@ -477,7 +493,7 @@ func (a *Adapter) dropSession(ctx context.Context, folder, id string) {
 	}
 	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), core.JudgeCleanupTimeout)
 	defer cancel()
-	_, _ = proc.Run(dctx, proc.Cmd{Exe: a.exe, Dir: folder, Args: args, Env: env(folder)})
+	_, _ = proc.Run(dctx, proc.Cmd{Exe: exe, Dir: folder, Args: args, Env: env(folder)})
 }
 
 func firstNonEmpty(xs ...string) string {
@@ -504,8 +520,8 @@ func runError(err error) error {
 // checkSession looks for id among the ask folder's sessions (read only,
 // no AI call, about 2-3 s). A one-off conversation, in the judge folder
 // inside the ask folder, is never carried on as an ask.
-func (a *Adapter) checkSession(ctx context.Context, folder, id string) error {
-	list, err := a.listSessions(ctx, folder, env(folder))
+func (a *Adapter) checkSession(ctx context.Context, exe, folder, id string) error {
+	list, err := a.listSessions(ctx, exe, folder, env(folder))
 	if errors.Is(err, errNoList) {
 		return core.Fail(core.ErrCodeAskFailed, "opencode could not list its sessions")
 	}
@@ -554,12 +570,12 @@ var errNoList = errors.New("opencode printed no session list")
 // listSessions runs `session list` in folder with env and returns every
 // session it prints, of any folder: the caller picks its own. Its error
 // is errNoList or proc.Run's.
-func (a *Adapter) listSessions(ctx context.Context, folder string, env map[string]string) ([]sessionInfo, error) {
+func (a *Adapter) listSessions(ctx context.Context, exe, folder string, env map[string]string) ([]sessionInfo, error) {
 	args := listArgs()
 	if err := checkSessionArgs(args); err != nil {
 		return nil, err
 	}
-	res, err := proc.Run(ctx, proc.Cmd{Exe: a.exe, Dir: folder, Env: env, Args: args})
+	res, err := proc.Run(ctx, proc.Cmd{Exe: exe, Dir: folder, Env: env, Args: args})
 	if err != nil {
 		return nil, err
 	}

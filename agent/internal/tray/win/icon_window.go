@@ -59,6 +59,10 @@ const (
 	className = "AskorusTrayWindow"
 )
 
+// CopyText puts text on the clipboard: the install command an AI's line
+// copies (decision N). Set by the program before Run.
+var CopyText func(text string) error
+
 // Icon is the running icon: its hidden window, its pictures and what it
 // shows. Everything but the inbox belongs to the window's thread.
 type Icon struct {
@@ -258,9 +262,10 @@ func (ic *Icon) remove() {
 }
 
 // balloon shows n once (decision O); Windows 10 and 11 show it as a toast.
-func (ic *Icon) balloon(n tray.Notice) {
+// It reports whether Windows took it.
+func (ic *Icon) balloon(n tray.Notice) bool {
 	if !ic.added {
-		return
+		return false
 	}
 	n = n.Fit()
 	d := ic.nid(nifInfo)
@@ -269,7 +274,7 @@ func (ic *Icon) balloon(n tray.Notice) {
 	copy(d.InfoTitle[:len(d.InfoTitle)-1], title)
 	copy(d.Info[:len(d.Info)-1], text)
 	d.InfoFlags = niifInfo
-	shell("Shell_NotifyIconW", nimModify, uintptr(unsafe.Pointer(d)))
+	return shell("Shell_NotifyIconW", nimModify, uintptr(unsafe.Pointer(d))) != 0
 }
 
 func (ic *Icon) proc(h, m, w, l uintptr) uintptr {
@@ -339,7 +344,11 @@ func (ic *Icon) take(m tray.ToIcon) {
 			ic.showHelper()
 		}
 	case tray.TypeNotify:
-		ic.balloon(*m.Notice)
+		// The agent records a balloon as told only on this answer (#89
+		// second review): one Windows did not take is told again.
+		if ic.balloon(*m.Notice) && m.ID != "" {
+			ic.out.send(tray.Request{Do: tray.DoShown, Arg: m.ID})
+		}
 	case tray.TypeOpenURL:
 		if tray.LoginURLOK(m.URL) {
 			shellOpen(ic.hwnd, m.URL)
@@ -429,6 +438,24 @@ func (ic *Icon) chooseFrom(owner uintptr, it tray.Item) {
 		return
 	case tray.LocalOpenSetup:
 		ic.showHelper()
+		return
+	case tray.LocalInstallPage:
+		// The page is the one fixed for the AI, not one that came in.
+		if page := tray.InstallPage(it.Arg); strings.HasPrefix(page, "https://") {
+			shellOpen(ic.hwnd, page)
+		}
+		return
+	case tray.LocalCopyInstall:
+		cmd := tray.InstallCommand(it.Arg)
+		if cmd == "" || CopyText == nil {
+			return
+		}
+		n := tray.Note(ic.snap.Lang, tray.NoteInstallCopied, it.Arg)
+		if err := CopyText(cmd); err != nil {
+			ic.logf("tray: the install command was not copied: %v", err)
+			n = tray.Note(ic.snap.Lang, tray.NoteFailed, "")
+		}
+		ic.balloon(n)
 		return
 	}
 	if it.Request == nil {

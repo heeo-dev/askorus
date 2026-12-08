@@ -63,7 +63,7 @@ func (a *Adapter) find(ctx context.Context, id string) (Transcript, agentEntry, 
 	if !ValidUUID(id) {
 		return Transcript{}, agentEntry{}, false, core.Fail(core.ErrCodeNotFound, "")
 	}
-	if a.runner == nil {
+	if a.run() == nil {
 		return Transcript{}, agentEntry{}, false, core.Fail(core.ErrCodeAgentUnavailable, "claude was not found")
 	}
 	a.Invalidate()
@@ -171,7 +171,7 @@ func (a *Adapter) Open(ctx context.Context, id string) (core.OpenResult, error) 
 		return core.OpenResult{}, err
 	}
 	start := time.Now()
-	res, err := a.runner.RunFor(ctx, launchTimeout, folder, args...)
+	res, err := a.run().RunFor(ctx, launchTimeout, folder, args...)
 	a.Invalidate()
 	if err != nil {
 		return core.OpenResult{}, launchError(res, err, folder)
@@ -190,7 +190,7 @@ func (a *Adapter) Open(ctx context.Context, id string) (core.OpenResult, error) 
 
 // Start creates a new remote session in req.Folder.
 func (a *Adapter) Start(ctx context.Context, req core.StartRequest) (core.OpenResult, error) {
-	if a.runner == nil {
+	if a.run() == nil {
 		return core.OpenResult{}, core.Fail(core.ErrCodeAgentUnavailable, "claude was not found")
 	}
 	if !filepath.IsAbs(req.Folder) || !dirExists(req.Folder) {
@@ -205,7 +205,7 @@ func (a *Adapter) Start(ctx context.Context, req core.StartRequest) (core.OpenRe
 		return core.OpenResult{}, err
 	}
 	start := time.Now()
-	res, err := a.runner.RunFor(ctx, launchTimeout, req.Folder, args...)
+	res, err := a.run().RunFor(ctx, launchTimeout, req.Folder, args...)
 	a.Invalidate()
 	if err != nil {
 		return core.OpenResult{}, launchError(res, err, req.Folder)
@@ -310,7 +310,7 @@ func (a *Adapter) Remove(ctx context.Context, id string) error {
 	// and rm fails once (seen by E2E-04, 2026-10-28); a moment later it works.
 	var res Result
 	for attempt := 0; ; attempt++ {
-		res, err = a.runner.Run(ctx, "", "rm", firstNonEmpty(e.ID, id))
+		res, err = a.run().Run(ctx, "", "rm", firstNonEmpty(e.ID, id))
 		a.Invalidate()
 		if err == nil {
 			return nil
@@ -383,7 +383,7 @@ func (a *Adapter) stopEntry(ctx context.Context, e agentEntry) error {
 	if l, ok := a.live()[e.SessionID]; ok && l.PID > 0 && (e.PID == 0 || e.PID == l.PID) {
 		proc = l
 	}
-	res, err := a.runner.Run(ctx, "", "stop", firstNonEmpty(e.ID, e.SessionID))
+	res, err := a.run().Run(ctx, "", "stop", firstNonEmpty(e.ID, e.SessionID))
 	a.Invalidate()
 	if err != nil {
 		return core.Fail(core.ErrCodeLaunchFailed, tail(res, 300))
