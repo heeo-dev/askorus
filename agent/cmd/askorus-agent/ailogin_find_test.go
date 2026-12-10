@@ -14,17 +14,38 @@ import (
 	"github.com/heeo-dev/askorus/agent/internal/tray"
 )
 
+// aiLookupOnly makes the AI lookup see path and nothing of this PC
+// (R-262): every folder the adapters fall back to when an AI is not on
+// PATH points at an empty temporary folder (agy in %LOCALAPPDATA%\agy\bin,
+// an npm prefix in %APPDATA%, ~/.local/bin), and the trayDeps the tests
+// build keep this PATH (keepPath) instead of reading the PC's own from the
+// registry, which found the AIs installed on it.
+func aiLookupOnly(t *testing.T, path string) {
+	t.Helper()
+	t.Setenv("PATH", path)
+	for _, k := range []string{
+		"HOME",         // the usual folders of macOS and Linux
+		"USERPROFILE",  // os.UserHomeDir on Windows
+		"LOCALAPPDATA", // agy's installer folder on Windows
+		"APPDATA",      // npm's global folder on Windows
+		"CODEX_HOME", "CLAUDE_CONFIG_DIR",
+	} {
+		t.Setenv(k, t.TempDir())
+	}
+}
+
+// keepPath is a trayDeps.refreshPath that leaves the test's PATH alone.
+func keepPath() bool { return false }
+
 // R-243: an AI installed from the setup window while the agent runs is
 // found when the window reads the AIs again, by the same adapters the
 // asks use (#89 review). Before, the adapters looked once at the start and
 // the AI stayed 'not found' until a restart.
 func TestTrayFindsAnAIInstalledLater(t *testing.T) {
 	bin := t.TempDir()
-	t.Setenv("PATH", bin)
-	t.Setenv("HOME", t.TempDir()) // the usual folders of macOS and Linux
-	t.Setenv("USERPROFILE", t.TempDir())
+	aiLookupOnly(t, bin)
 	asks := append([]core.Adapter{claude.New(claude.Options{ClaudeDir: t.TempDir()})}, askOnlyAdapters(config.Config{}, false)...)
-	d := &trayDeps{adapters: asks} // the same adapters, as serve gives them
+	d := &trayDeps{adapters: asks, refreshPath: keepPath} // the same adapters, as serve gives them
 	state := func(id string) string {
 		for _, a := range d.adapters {
 			if a.Agent() == id {
@@ -102,11 +123,9 @@ func TestAIFoundOnlyOnAbsolutePath(t *testing.T) {
 	exeIn(t, cwd, "codex")
 	os.Mkdir(filepath.Join(cwd, "rel"), 0o755)
 	exeIn(t, filepath.Join(cwd, "rel"), "opencode")
-	t.Setenv("PATH", strings.Join([]string{".", "rel", ""}, string(os.PathListSeparator)))
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("USERPROFILE", t.TempDir())
+	aiLookupOnly(t, strings.Join([]string{".", "rel", ""}, string(os.PathListSeparator)))
 	asks := append([]core.Adapter{claude.New(claude.Options{ClaudeDir: t.TempDir()})}, askOnlyAdapters(config.Config{}, false)...)
-	d := &trayDeps{adapters: asks}
+	d := &trayDeps{adapters: asks, refreshPath: keepPath}
 	d.refind()
 	for _, a := range asks {
 		if ls, ok := a.(core.LoginStarter); ok {
