@@ -492,6 +492,8 @@ func serve(dir string, args []string) error {
 		}
 		return nil
 	}
+	// How every side here disconnects a phone: its record, then its photos (#87).
+	forget := api.Forget{Devices: store, Uploads: photos, Made: madeStore, Logger: logger}
 	apiSrv := api.New(api.Options{
 		Version:         version,
 		Hostname:        host,
@@ -545,6 +547,9 @@ func serve(dir string, args []string) error {
 	go rec.run(recCtx)
 	go watch.run(recCtx)
 	go awakeWatch(recCtx, dir, adapter, adapter, time.Minute)
+	// A phone disconnected from another window (`devices revoke`) takes its
+	// photos with it here too, as when the phone disconnects itself (#87).
+	go watchRevoked(recCtx, store, forget, revokedEvery)
 	// The taskbar icon (#59), on Windows in a session with a screen. Its
 	// Quit stops the agent (decision K).
 	quitReq := make(chan struct{})
@@ -552,7 +557,7 @@ func serve(dir string, args []string) error {
 	trayCtx, stopTray := context.WithCancel(ctx)
 	defer stopTray()
 	if trayMayRun() {
-		icon = startTray(trayCtx, &trayDeps{dir: dir, port: cfg.Port, announce: announce, logger: logger, watch: watch, store: store, pairer: pairer,
+		icon = startTray(trayCtx, &trayDeps{dir: dir, port: cfg.Port, announce: announce, logger: logger, watch: watch, store: store, forget: forget, pairer: pairer,
 			adapters: append([]core.Adapter{adapter}, askOnly...), updater: updater, work: apiSrv,
 			quit: func() { quitOnce.Do(func() { close(quitReq) }) }})
 	}
@@ -1021,7 +1026,11 @@ func devicesCmd(dir string, args []string, out io.Writer) error {
 		if len(args) != 2 {
 			return fail("usage: askorus-agent devices revoke ID|NAME", "사용법: askorus-agent devices revoke ID|이름")
 		}
-		d, err := store.Revoke(args[1])
+		// The same disconnect as the phone's own (#87). This command keeps no
+		// photos: the running agent holds them and drops the device's
+		// photos when it sees the device gone (watchRevoked); an agent that
+		// is not running keeps none.
+		d, err := api.Forget{Devices: store}.Revoke(args[1])
 		if errors.Is(err, devices.ErrNotFound) {
 			return fail("no device %q", "%q 기기가 없습니다", args[1])
 		}
