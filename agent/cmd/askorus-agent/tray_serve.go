@@ -49,6 +49,10 @@ type trayDeps struct {
 	updater  *phoneUpdater
 	work     api.Work
 	quit     func()
+	// refreshPath reads the PC's PATH again before refind looks (nil:
+	// proc.RefreshPath). Tests give one that keeps the PATH they set
+	// (R-262): the PC's own would find the AIs installed on it.
+	refreshPath func() bool
 
 	mu     sync.Mutex
 	ais    []tray.AI
@@ -134,7 +138,11 @@ func (d *trayDeps) refind() {
 	// A test agent keeps the PATH its test gave it: the PC's own would
 	// find the real AIs.
 	if os.Getenv(noNodeEnv) != "1" {
-		proc.RefreshPath()
+		if d.refreshPath != nil {
+			d.refreshPath()
+		} else {
+			proc.RefreshPath()
+		}
 	}
 	for _, a := range d.adapters {
 		if r, ok := a.(core.Refinder); ok && r.Refind() && d.logger != nil {
