@@ -240,15 +240,17 @@ func (s *Store) Delete(owner, id string) {
 	}
 }
 
-// DropOwner removes every photo of owner that no ask holds.
-func (s *Store) DropOwner(owner string) {
+// DropOwner removes every photo of owner that no ask holds. left is how
+// many of those could not be deleted now (the sweep tries them again).
+func (s *Store) DropOwner(owner string) (left int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, it := range s.items {
-		if it.owner == owner && it.holds == 0 {
-			s.removeLocked(id, it)
+		if it.owner == owner && it.holds == 0 && !s.removeLocked(id, it) {
+			left++
 		}
 	}
+	return left
 }
 
 // Sweep deletes the photos last used over KeepFor ago that no ask holds.
@@ -266,11 +268,12 @@ func (s *Store) Sweep() {
 // removeLocked deletes the file and forgets it. A file that cannot be
 // deleted now (still open by an AI program on Windows) stays in the index
 // and is tried again by the next sweep.
-func (s *Store) removeLocked(id string, it *item) {
+func (s *Store) removeLocked(id string, it *item) bool {
 	if err := os.Remove(it.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return
+		return false
 	}
 	delete(s.items, id)
+	return true
 }
 
 // Count is how many photos the store keeps, for tests and the log.

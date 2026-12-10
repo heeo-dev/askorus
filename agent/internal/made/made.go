@@ -187,16 +187,18 @@ func (s *Store) Get(owner, run, id string) (path, typ string, err error) {
 }
 
 // DropOwner removes every copy of owner (an unpaired device), and keeps
-// none for it from now on (a run of it may still be answering).
-func (s *Store) DropOwner(owner string) {
+// none for it from now on (a run of it may still be answering). left is
+// how many could not be deleted now (the sweep tries them again).
+func (s *Store) DropOwner(owner string) (left int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.dropped[owner] = true
 	for id, it := range s.items {
-		if it.owner == owner {
-			s.removeLocked(id, it)
+		if it.owner == owner && !s.removeLocked(id, it) {
+			left++
 		}
 	}
+	return left
 }
 
 // Sweep removes the copies older than KeepFor.
@@ -236,11 +238,12 @@ func (s *Store) trimLocked() {
 
 // removeLocked deletes the file and forgets it; a file that cannot go now
 // stays and is tried again by the next sweep.
-func (s *Store) removeLocked(id string, it *item) {
+func (s *Store) removeLocked(id string, it *item) bool {
 	if err := os.Remove(it.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return
+		return false
 	}
 	delete(s.items, id)
+	return true
 }
 
 // Count is how many copies the store keeps, for tests.

@@ -44,6 +44,9 @@ type trayDeps struct {
 	logger   *slog.Logger
 	watch    *nodeWatch
 	store    *devices.Store
+	// forget disconnects a device with its photos, as the phone's own
+	// disconnect does (#87); its Devices is store.
+	forget   api.Forget
 	pairer   *pairing.Pairer
 	adapters []core.Adapter
 	updater  *phoneUpdater
@@ -251,7 +254,8 @@ func (d *trayDeps) actions() trayWork {
 			if _, ok := d.store.Get(id); !ok {
 				return errNoSuchDevice
 			}
-			_, err := d.store.Revoke(id)
+			// The same as the phone's own disconnect: its photos go too (#87).
+			_, err := d.forget.Revoke(id)
 			return err
 		},
 		loginLink: d.loginLink,
