@@ -45,6 +45,12 @@ tsbridge/build-android.sh arm64,arm,amd64,386   # 스토어에 올릴 AAB (네 �
 
 ## 2. Play에 올리기
 
+- **릴리스 순서**(2026-12-23 메인테이너 결정): 테스트 트랙에 먼저 내고, 정식은 같은 파일의 승격이다.
+  - 평소: AAB를 내부 테스트와 비공개 테스트에 같이 올린다. 3~7일 문제가 없으면 같은 AAB(같은 versionCode)를 프로덕션으로 승격한다. 새로 빌드하지 않는다.
+  - 급한 버그 수정: 내부 테스트에서 확인하고 바로 프로덕션으로 낸다.
+  - 버전 번호와 main 브랜치는 하나다. 베타용을 따로 두지 않는다. 테스트에서 문제가 나오면 고쳐서 다음 패치 번호로 낸다.
+  - 프로덕션 승격은 메인테이너가 Play Console에서 한다.
+  - PC 에이전트는 GitHub 릴리스로 나가고 베타 채널이 없어 모두에게 바로 보인다. 그래서 에이전트를 내기 전에 지금 프로덕션에 있는 앱(보통 한 버전 전)과 맞는지 확인한다. 기준은 '`/v1`은 필드를 더하기만'(`docs/phase1-plan.md`의 확장 원칙 4)이고, 옛 앱이 보내는 요청의 테스트 일부가 `scripts\test-all.ps1`에 들어 있다(`agent`의 `TestPicturesOnlyWhenThePhoneAsksAndTheAIIsOn` 등). 프로덕션의 앱을 새 에이전트에 붙여 보는 정해진 시험은 아직 없다.
 - **첫 업로드는 직접**: Google Play API가 새 앱의 첫 업로드를 받지 않아서, 첫 AAB는 Play Console 웹에서 올린다(앱 서명은 기본값, Google이 만든 키). 두 번째부터 EAS submit으로 올리려면 Google Cloud 서비스 계정 키를 EAS에 올려 둔다([Expo 문서](https://docs.expo.dev/submit/android/)).
 - **오픈소스 라이선스 목록**(#32): 앱의 설정 › 정보 › 오픈소스 라이선스가 보여 주는 목록은 `app/src/licenses/licenses.json`이다. 패키지를 더하거나 올리면 `app`에서 `npm run licenses`로 다시 만든다(안 하면 `licenses-test`가 실패한다). 내장 Tailscale의 Go 모듈도 이 목록에 들어간다(#57): `agent/go.mod`나 `tsbridge/go.mod`가 바뀌면 `npm run go-libs`(Go가 PATH에 있어야 함)를 먼저 돌린다. 이것이 `app/scripts/go-libs.json`과 저장소의 `THIRD-PARTY-GO.md`(에이전트와 앱의 Go 모듈과 라이선스 글 전부)를 다시 쓴다(안 하면 `go-libs-test`가 실패한다). Expo나 React Native를 올리면 안드로이드 라이브러리도 다시 뽑는다: `app/android`에서 `gradlew :app:dependencies --configuration releaseRuntimeClasspath --console=plain > deps.txt` 뒤 `node ../scripts/android-libs.mjs deps.txt <GRADLE_USER_HOME>`, 그리고 `npm run licenses`. APK나 AAB를 배포할 때 이 목록이 앱 안의 저작권 표시다. 저장소의 표시는 `THIRD-PARTY-NOTICES.md`.
 - **알림의 패키지가 앱에 들어가는지**(#49, 2026-12-04): Dependabot 알림이 `app/package-lock.json`의 패키지를 가리키면, 폰에 깔리는 JS 묶음에 그 패키지가 있는지 먼저 본다. 묶음에 없는 패키지는 개발 PC에서만 도는 도구(Expo CLI, Metro, jest)에 딸린 것이다. `app`에서 릴리스 빌드와 같은 설정으로 묶음과 소스맵을 만들고(Metro라 무거운 작업으로 친다, `scripts\one-at-a-time.ps1`), `scripts/bundle-packages.mjs`로 소스맵에서 패키지를 뽑는다.
@@ -62,7 +68,7 @@ tsbridge/build-android.sh arm64,arm,amd64,386   # 스토어에 올릴 AAB (네 �
 - **빌드한 PC의 경로 검사**(#63, 2026-11-22): 낼 APK와 AAB는 `scripts\check-build-paths.ps1 -File <파일>`로 검사한다. 이 저장소 폴더(워크트리면 그 바깥 저장소도)와 사용자 폴더의 경로가 든 파일을 이름만 보이고 실패하며, 실패하면 내지 않는다. 앱의 C/C++ 코드는 Expo 설정 플러그인 `app/plugins/withSourcePathMap.js`(`-ffile-prefix-map`으로 앱 폴더를 `app`으로)로 컴파일한다. `app/android`를 손으로 유지하면 그 `build.gradle`에 같은 줄이 있는지 본다(prebuild로 새로 만들면 플러그인이 넣는다).
 - **빌드 번호**: Play는 이미 올린 번호보다 큰 번호만 받는다. 로컬 빌드로 첫 AAB를 올렸으면 `npm run eas -- build:version:set -p android`로 EAS가 보관하는 번호를 Play에 올린 번호 이상으로 맞춘다.
 - **다시 서명**: Play가 배포용 키로 다시 서명하므로, APK로 깐 앱 위에 Play 앱을 덮어 깔 수 없다. APK 앱을 지우고(폰의 기록도 지워짐) 짝 맺기를 다시 한다.
-- **트랙**: 내부 테스트는 심사와 조건이 없다. 2023-11-13 뒤에 만든 개인 개발자 계정은 프로덕션 전에 비공개 테스트(테스터 12명이 14일 연속 참여)를 거쳐 '프로덕션 신청'을 하고, 심사는 보통 7일 안이다([Google 도움말](https://support.google.com/googleplay/android-developer/answer/14151465)).
+- **트랙의 조건**: 내부 테스트는 심사와 조건이 없다. 2023-11-13 뒤에 만든 개인 개발자 계정은 처음 프로덕션에 내기 전에 비공개 테스트(테스터 12명이 14일 연속 참여)를 거쳐 '프로덕션 신청'을 하고, 심사는 보통 7일 안이다([Google 도움말](https://support.google.com/googleplay/android-developer/answer/14151465)).
 - **무료**: 무료로 낸 앱은 나중에 유료로 바꿀 수 없다.
 
 ## 3. 스토어에 쓸 것
