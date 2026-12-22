@@ -27,7 +27,7 @@ Developers can also list and start the Claude Code sessions on their PC from the
   <img src="docs/screenshots/en/demo.gif" width="320" alt="A real run, sped up: one question goes to Claude, Codex and OpenCode, the moderator writes a combined answer, and the AIs debate the point where they differ until it gets a result">
 </p>
 
-**Status:** in development. The Android app and the PC agent (Windows, macOS, Linux) work end to end. The agent is on GitHub Releases ([install it](#install-the-pc-agent) with one line). The app is not on Google Play yet: for now, [install the preview APK](#install-the-android-app) from the release, or [build it from source](#build-from-source).
+**Status:** released, and still in development. The Android app and the PC agent (Windows, macOS, Linux) work end to end. The agent is on GitHub Releases ([install it](#install-the-pc-agent) with one line). The app is on [Google Play](https://play.google.com/store/apps/details?id=app.askorus) ([how to install it](#install-the-android-app)). You can also install [the APK from the release](#another-way-the-apk-from-the-release) or [build it from source](#build-from-source).
 
 ## How it works
 
@@ -233,21 +233,26 @@ It shows what it will undo and asks first: it signs the PC out of Tailscale, sto
 
 ## Install the Android app
 
-The app is not on Google Play yet. Until it is, a preview APK comes with each release. When a release changes only the agent, its APK is the previous one, with that version in its name.
-
-1. On the phone, open the [latest release](https://github.com/heeo-dev/askorus/releases/latest) and download the `askorus-android-<version>.apk` there.
-2. Open the downloaded file. Android asks whether your browser may install apps: allow it for this install. Play Protect may offer to scan the app first, as it does for any app from outside a store.
-3. Open Askorus and pair it with your PC: sign in to Tailscale when the app asks (the same account as on the PC), then tap your PC in the list and tap Pair. The phone shows two digits. The PC asks once whether to allow the phone, in a small window on its screen that shows the same two digits: allow it only if they match. The phone then shows "Paired" with the digits until you tap Done. (While `askorus-agent pair` or `setup` is waiting in a terminal, the phone is taken without a question.)
+1. On the phone, open [Askorus on Google Play](https://play.google.com/store/apps/details?id=app.askorus) and install it. Updates come through Google Play.
+2. Open Askorus and pair it with your PC: sign in to Tailscale when the app asks (the same account as on the PC), then tap your PC in the list and tap Pair. The phone shows two digits. The PC asks once whether to allow the phone, in a small window on its screen that shows the same two digits: allow it only if they match. The phone then shows "Paired" with the digits until you tap Done. (While `askorus-agent pair` or `setup` is waiting in a terminal, the phone is taken without a question.)
 
 <p align="center">
   <img src="docs/screenshots/en/6-pair-list.png" width="200" alt="Pair with a PC: signed in to Tailscale, and the PC found in the account is listed to tap">
   <img src="docs/screenshots/en/7-pair-number.png" width="200" alt="Waiting for the PC to allow it: the phone shows two digits, and the PC shows the same">
 </p>
 
-Good to know about the preview APK:
+### Another way: the APK from the release
+
+You can also install the app without Google Play, from the APK on the release page. When a release changes only the agent, its APK is the previous one, with that version in its name.
+
+1. On the phone, open the [latest release](https://github.com/heeo-dev/askorus/releases/latest) and download the `askorus-android-<version>.apk` there.
+2. Open the downloaded file. Android asks whether your browser may install apps: allow it for this install. Play Protect may offer to scan the app first, as it does for any app from outside a store.
+3. Open Askorus and pair it as in step 2 above.
+
+Good to know about the APK:
 
 - **No automatic updates.** To update, download the newer APK and install it over the old one. Your history and pairing stay. (Updating from 0.2.x is the exception: see [Updating from 0.2.x](#updating-from-02x).)
-- **Moving to the Google Play app later means installing again.** Google Play signs the app with another key, so the Play app cannot be installed over this one. You will have to remove this app first (the history kept in it goes with it) and pair again.
+- **Moving to the Google Play app means installing again.** Google Play signs the app with another key, so the Play app cannot be installed over the APK, nor the APK over the Play app. Remove the installed app first (**the history kept in it is deleted with it**), then install the other one and pair again.
 - **Check the file if you like.** The release notes give the APK's SHA-256.
 
 The app lists the open-source software it is built with under Settings > About > Open-source licenses.
