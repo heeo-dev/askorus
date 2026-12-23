@@ -40,7 +40,7 @@ func TestHelperNewPC(t *testing.T) {
 		t.Errorf("ai %+v", ai)
 	}
 	p := step(v, StepPhone)
-	if p.Mark != MarkWait || p.Button != nil || !strings.Contains(p.Note, "짝 맺기") {
+	if p.Mark != MarkWait || !strings.Contains(p.Note, "Google Play") || !strings.Contains(p.Note, "짝 맺기") {
 		t.Errorf("phone %+v", p)
 	}
 	if v.NoDevices == "" || len(v.Devices) != 0 {
@@ -56,7 +56,7 @@ func TestHelperDone(t *testing.T) {
 	s.Devices = []Device{{ID: "a1", Name: "Galaxy"}, {ID: "b2", Name: "Pixel"}}
 	v := Helper(s)
 	for _, st := range v.Steps {
-		if st.Mark != MarkOK || st.Button != nil {
+		if st.Mark != MarkOK || (st.Button != nil && st.ID != StepPhone) {
 			t.Errorf("%s: %+v", st.ID, st)
 		}
 	}
@@ -94,14 +94,14 @@ func TestHelperNeedsAttention(t *testing.T) {
 	if c := v.AIs[0]; c.ID != "claude" || c.Mark != MarkTodo || !strings.Contains(c.Note, "ends soon") || len(c.Buttons) != 1 {
 		t.Errorf("claude %+v", c)
 	}
-	if p := step(v, StepPhone); p.Mark != MarkTodo || p.Button != nil || !strings.Contains(p.Note, "waits to pair") {
+	if p := step(v, StepPhone); p.Mark != MarkTodo || !strings.Contains(p.Note, "waits to pair") {
 		t.Errorf("phone %+v", p)
 	}
 }
 
 // The setup window has no way to pair (decision I): its buttons ask only
 // for Start at sign-in, the Tailscale sign-in and Disconnect, and each is a
-// request the agent takes.
+// request the agent takes. The phone step's button only opens Google Play.
 func TestHelperNeverPairs(t *testing.T) {
 	var snaps []Snapshot
 	for _, lang := range []string{LangKo, LangEn} {
@@ -125,7 +125,7 @@ func TestHelperNeverPairs(t *testing.T) {
 		v := Helper(s)
 		var items []Item
 		for _, st := range v.Steps {
-			if st.Button != nil {
+			if st.Button != nil && st.ID != StepPhone {
 				items = append(items, *st.Button)
 			}
 		}
@@ -156,8 +156,39 @@ func TestHelperNeverPairs(t *testing.T) {
 				t.Fatalf("%+v: %v", it.Request, err)
 			}
 		}
-		if p := step(v, StepPhone); p.Button != nil {
-			t.Fatalf("a phone button: %+v", p)
+		if b := step(v, StepPhone).Button; b == nil || b.Local != LocalPlayStore || b.Request != nil {
+			t.Fatalf("the phone button: %+v", b)
+		}
+	}
+}
+
+// The phone step has the app's Google Play link in every state and both
+// languages, and the window draws it as that step's button (R-263: the
+// design had the link, the window did not).
+func TestR263PhoneStepOpensGooglePlay(t *testing.T) {
+	if PlayStorePage != "https://play.google.com/store/apps/details?id=app.askorus" {
+		t.Errorf("page %q", PlayStorePage)
+	}
+	for lang, label := range map[string]string{LangKo: "Google Play 열기", LangEn: "Open Google Play"} {
+		none, paired, asks := helperSnap(lang), helperSnap(lang), helperSnap(lang)
+		paired.Devices = []Device{{ID: "a1", Name: "Galaxy"}}
+		asks.PairAsks = true
+		for name, s := range map[string]Snapshot{"none": none, "paired": paired, "asks": asks} {
+			v := Helper(s)
+			b := step(v, StepPhone).Button
+			if b == nil || !b.Enabled || b.Label != label || b.Local != LocalPlayStore || b.Request != nil || b.Confirm {
+				t.Errorf("%s %s: button %+v", lang, name, b)
+				continue
+			}
+			l := LayoutHelper(v, fakeMeasure(7, 17), 96, 0)
+			i := l.FocusIndex("step:phone:button")
+			if i < 0 || l.Controls[i].Name != "step:phone:button" {
+				t.Errorf("%s %s: no button in the window", lang, name)
+				continue
+			}
+			if got := l.Actions[l.Controls[i].Action]; got.Local != LocalPlayStore {
+				t.Errorf("%s %s: the button does %+v", lang, name, got)
+			}
 		}
 	}
 }

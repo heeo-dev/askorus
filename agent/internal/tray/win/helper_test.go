@@ -169,8 +169,8 @@ func TestRealHelper(t *testing.T) {
 		}
 	}
 	// Every button is there and shown: Start at sign-in, Sign in, the
-	// AIs', a Disconnect for each phone, Close.
-	if n, want := visibleButtons(find()), 2+aiButtons+len(s.Devices)+1; n != want {
+	// AIs', Open Google Play, a Disconnect for each phone, Close.
+	if n, want := visibleButtons(find()), 3+aiButtons+len(s.Devices)+1; n != want {
 		t.Errorf("%d buttons shown, want %d", n, want)
 	}
 	// The keys: the focus is on the first button, Tab moves it, a new
@@ -184,16 +184,16 @@ func TestRealHelper(t *testing.T) {
 	waitFor("Tab did not move the focus", func() bool { return focusName(h) == "step:tailscale:button" })
 	s.Devices = s.Devices[:1]
 	send(tray.ToIcon{Type: tray.TypeState, State: &s})
-	waitFor("the new state was not shown", func() bool { return visibleButtons(h) == 2+aiButtons+1+1 })
+	waitFor("the new state was not shown", func() bool { return visibleButtons(h) == 3+aiButtons+1+1 })
 	if got := focusName(h); got != "step:tailscale:button" {
 		t.Errorf("focus on %q after a new state", got)
 	}
 	key(h, vkReturn)
 	request(`"do":"tailscale-login"`)
 	// The next button is Claude Code's Sign in: it asks the agent, which
-	// starts the sign-in (here nobody does). The install page and copy
-	// buttons are not pressed: they would open the browser and change the
-	// clipboard of this PC.
+	// starts the sign-in (here nobody does). The install page, Google Play
+	// and copy buttons are not pressed: they would open the browser and
+	// change the clipboard of this PC.
 	// (Its text is the same as the Tailscale step's: told apart by window.)
 	tsButton := focusOf(h)
 	key(h, vkTab)
@@ -211,7 +211,7 @@ func TestRealHelper(t *testing.T) {
 	send(tray.ToIcon{Type: tray.TypeState, State: &s})
 	waitFor("the many phones were not shown", func() bool { return visibleButtons(h) > 4 })
 	time.Sleep(500 * time.Millisecond)
-	if n := visibleButtons(h); n > 2+aiButtons+tray.HelperMaxDevices+1 {
+	if n := visibleButtons(h); n > 3+aiButtons+tray.HelperMaxDevices+1 {
 		t.Errorf("%d buttons for 31 phones", n)
 	}
 	var wr rect
