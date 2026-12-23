@@ -63,6 +63,15 @@ $dev = '[{"id":"ab12","name":"Test phone","tokenHash":"x","createdAt":"2026-12-0
 [IO.File]::WriteAllText((Join-Path $agentDir 'devices.json'), $dev, (New-Object Text.UTF8Encoding $false))
 $runBefore = RunKey
 
+# ReadShared reads a file the icon or the agent may be writing at this
+# moment (R-265): it allows them their open file, where ReadAllText stops
+# with 'being used by another process' and keeps them from writing
+# meanwhile. A file that cannot be read for another reason still fails.
+function ReadShared([string]$path) {
+    $f = New-Object IO.FileStream($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]'ReadWrite, Delete'))
+    try { return (New-Object IO.StreamReader($f)).ReadToEnd() } finally { $f.Dispose() }
+}
+
 function Running() {
     if (-not (Test-Path $uexe)) { return $false }
     return (@(& $uexe status)[0] -eq 'running')
@@ -85,12 +94,12 @@ function Alive([int]$id) { return ($id -gt 0) -and [bool](Get-Process -Id $id -E
 function TrayState() {
     $p = Join-Path $trayDir 'state.json'
     if (-not (Test-Path $p)) { return $null }
-    try { return ([IO.File]::ReadAllText($p) | ConvertFrom-Json) } catch { return $null }
+    try { return (ReadShared $p | ConvertFrom-Json) } catch { return $null }
 }
 function SetupView() {
     $p = Join-Path $trayDir 'setup.json'
     if (-not (Test-Path $p)) { return $null }
-    try { return ([IO.File]::ReadAllText($p) | ConvertFrom-Json) } catch { return $null }
+    try { return (ReadShared $p | ConvertFrom-Json) } catch { return $null }
 }
 function Shown() {
     $p = Join-Path $trayDir 'shown.txt'
@@ -100,7 +109,7 @@ function Shown() {
 function Notes() {
     $p = Join-Path $trayDir 'notes.txt'
     if (-not (Test-Path $p)) { return '' }
-    return [IO.File]::ReadAllText($p)
+    return ReadShared $p
 }
 # Send: request lines from the icon, as a person's choice in its menu.
 function Send([string[]]$lines) {
@@ -111,7 +120,7 @@ function Send([string[]]$lines) {
 function Progress() {
     $p = Join-Path $agentDir 'update-progress.json'
     if (-not (Test-Path $p)) { return $null }
-    try { return ([IO.File]::ReadAllText($p) | ConvertFrom-Json) } catch { return $null }
+    try { return (ReadShared $p | ConvertFrom-Json) } catch { return $null }
 }
 function UpdateDetail() {
     $d = @()
@@ -148,6 +157,21 @@ foreach ($k in 'ASKORUS_AGENT_DIR', 'ASKORUS_TEST_NO_TAILNET', 'ASKORUS_TEST_TRA
     $saved[$k] = [Environment]::GetEnvironmentVariable($k)
 }
 try {
+    Write-Output '== a file being written can be read (R-265)'
+    New-Item -ItemType Directory -Force -Path $trayDir | Out-Null
+    $held = Join-Path $trayDir 'notes.txt'
+    $w = New-Object IO.FileStream($held, [IO.FileMode]::Create, [IO.FileAccess]::Write, ([IO.FileShare]'ReadWrite'))
+    try {
+        $w.Write([Text.Encoding]::ASCII.GetBytes("a balloon`n"), 0, 10)
+        $w.Flush()
+        $got = try { Notes } catch { "$_" }
+    } finally { $w.Dispose() }
+    Check 'the balloons are read while the icon has their file open' ($got -eq "a balloon`n") $got
+    $w = New-Object IO.FileStream($held, [IO.FileMode]::Open, [IO.FileAccess]::Write, ([IO.FileShare]'None'))
+    $got = try { [void](Notes); 'read' } catch { 'failed' } finally { $w.Dispose() }
+    Check 'a file that is locked still fails' ($got -eq 'failed') $got
+    Remove-Item -Force $held
+
     Write-Output '== build three test releases (9.0.1, 9.0.2, 9.0.3)'
     $overlay = @{ Replace = @{ (Join-Path $agentSrc 'cmd\askorus-agent\zz_update_seams_test_build.go') = (Join-Path $root 'scripts\testdata\update-seams.go.txt') } } | ConvertTo-Json
     [IO.File]::WriteAllText((Join-Path $up 'overlay.json'), $overlay, (New-Object Text.UTF8Encoding $false))
