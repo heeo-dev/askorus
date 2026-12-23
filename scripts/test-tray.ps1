@@ -192,7 +192,7 @@ try {
     $steps = @($v.steps)
     $phone = @($steps | Where-Object { $_.id -eq 'phone' })
     Check 'it has the four steps' ($v -and ((($steps | ForEach-Object { $_.id }) -join ',') -eq 'agent,tailscale,ai,phone')) ($v | ConvertTo-Json -Depth 8)
-    Check 'the phone step has no button: pairing is from the app only (decision I)' ($phone.Count -eq 1 -and -not $phone[0].button -and $phone[0].mark -eq 'ok') ($phone | ConvertTo-Json -Depth 6)
+    Check 'the phone step only opens Google Play: pairing is from the app only (decision I, R-263)' ($phone.Count -eq 1 -and $phone[0].button.Local -eq 'play-store' -and -not $phone[0].button.Request -and $phone[0].mark -eq 'ok') ($phone | ConvertTo-Json -Depth 6)
     $d = @($v.devices)
     Check 'the paired phone is listed with a Disconnect button that asks first' ($d.Count -eq 1 -and $d[0].name -eq 'Test phone' -and $d[0].button.Request.do -eq 'revoke' -and $d[0].button.Request.arg -eq 'ab12' -and $d[0].button.Confirm) ($v | ConvertTo-Json -Depth 8)
     $out = & $uexe tray show 2>&1 | ForEach-Object { "$_" }
