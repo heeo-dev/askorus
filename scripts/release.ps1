@@ -235,7 +235,9 @@ Write-Output 'To publish:'
 $files = ($names + 'SHA256SUMS.txt' + $signed | ForEach-Object { "`"$Out\$_`"" }) -join ' '
 Write-Output "  gh release create v$Version $files --target $commit --title `"Askorus $Version`" --notes-file <notes file>"
 Write-Output ''
-Write-Output "Also attach the app's APK, THIRD-PARTY-NOTICES.md and THIRD-PARTY-GO.md, and give the SHA-256"
-Write-Output "of the APK in the notes (README, Install the Android app): askorus-android-$Version.apk when the"
-Write-Output "app changed, or the previous release's APK under its own name when only the agent did"
-Write-Output '(docs/android-release.md).'
+Write-Output "Also attach this commit's THIRD-PARTY-NOTICES.md and THIRD-PARTY-GO.md, and the APK of the app"
+Write-Output 'that is in production now, under its own name, with its SHA-256 in the notes. When that APK is of'
+Write-Output 'another version, attach the two notice files of the commit it was built from too, named'
+Write-Output 'THIRD-PARTY-NOTICES-android-<app version>.md and THIRD-PARTY-GO-android-<app version>.md.'
+Write-Output "When the app changed too, add askorus-android-$Version.apk only after the app is promoted to"
+Write-Output 'production (docs/android-release.md, part 2).'
