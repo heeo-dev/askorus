@@ -243,7 +243,7 @@ It shows what it will undo and asks first: it signs the PC out of Tailscale, sto
 
 ### Another way: the APK from the release
 
-You can also install the app without Google Play, from the APK on the release page. When a release changes only the agent, its APK is the previous one, with that version in its name.
+You can also install the app without Google Play, from the APK on the release page. A release may carry the APK of an earlier version, with that version in its name: when only the agent changed, or when the agent came out before the app. If there are two APKs, take the one with the higher version.
 
 1. On the phone, open the [latest release](https://github.com/heeo-dev/askorus/releases/latest) and download the `askorus-android-<version>.apk` there.
 2. Open the downloaded file. Android asks whether your browser may install apps: allow it for this install. Play Protect may offer to scan the app first, as it does for any app from outside a store.
