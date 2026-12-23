@@ -81,9 +81,13 @@ type helperText struct {
 	codexInstall                           string
 	installPage, copyInstall               string
 	phone, phoneNone, phoneSome, phoneAsks string
+	playStore                              string
 	devices, noDevices, disconnect, close  string
 	moreDevices                            string
 }
+
+// PlayStorePage is the phone app's page on Google Play (the README's link).
+const PlayStorePage = "https://play.google.com/store/apps/details?id=app.askorus"
 
 // HelperMaxDevices is the most devices the setup window lists; the rest
 // are a line that points at askorus-agent devices. The window does not
@@ -121,9 +125,10 @@ var helperTexts = map[string]helperText{
 		installPage:       "설치 페이지",
 		copyInstall:       "설치 명령 복사",
 		phone:             "4. 폰",
-		phoneNone:         "폰의 Askorus 앱에서 이 PC를 고르고 짝 맺기를 누르면, 이 PC에 묻는 창이 뜹니다.",
+		phoneNone:         "Google Play에서 폰에 Askorus 앱을 설치하세요. 앱에서 이 PC를 고르고 짝 맺기를 누르면, 이 PC에 묻는 창이 뜹니다.",
 		phoneSome:         "짝 맺은 폰 %d대. 다른 폰도 앱에서 이 PC를 고르고 짝 맺기를 누르면, 이 PC에 묻는 창이 뜹니다.",
 		phoneAsks:         "폰이 이 PC와 짝 맺기를 기다립니다. 화면에 뜬 창에서 답하세요.",
+		playStore:         "Google Play 열기",
 		devices:           "짝 맺은 기기",
 		noDevices:         "짝 맺은 폰이 없습니다.",
 		disconnect:        "연결 끊기",
@@ -155,9 +160,10 @@ var helperTexts = map[string]helperText{
 		installPage:       "Install page",
 		copyInstall:       "Copy install command",
 		phone:             "4. Phone",
-		phoneNone:         "In the Askorus app on your phone, pick this PC and tap pair: a window then asks on this PC.",
+		phoneNone:         "Install the Askorus app on your phone from Google Play. In the app, pick this PC and tap pair: a window then asks on this PC.",
 		phoneSome:         "%d paired. Another phone pairs the same way: pick this PC in the app and tap pair, and a window asks on this PC.",
 		phoneAsks:         "A phone waits to pair with this PC. Answer in the window on the screen.",
+		playStore:         "Open Google Play",
 		devices:           "Paired devices",
 		noDevices:         "No phone is paired.",
 		disconnect:        "Disconnect",
@@ -201,8 +207,10 @@ func Helper(s Snapshot) HelperView {
 	ai.Mark, ai.Note = aiStepNote(t, s)
 	v.AIs = aiRows(t, s)
 
-	// No button: pairing starts on the phone (decision I).
-	phone := HelperStep{ID: StepPhone, Mark: MarkWait, Title: t.phone, Note: t.phoneNone}
+	// The button only opens the app's page: pairing starts on the phone
+	// (decision I).
+	phone := HelperStep{ID: StepPhone, Mark: MarkWait, Title: t.phone, Note: t.phoneNone,
+		Button: &Item{Label: t.playStore, Enabled: true, Local: LocalPlayStore}}
 	switch {
 	case s.PairAsks:
 		phone.Mark, phone.Note = MarkTodo, t.phoneAsks

@@ -458,6 +458,9 @@ func (ic *Icon) chooseFrom(owner uintptr, it tray.Item) {
 			shellOpen(ic.hwnd, page)
 		}
 		return
+	case tray.LocalPlayStore:
+		shellOpen(ic.hwnd, tray.PlayStorePage)
+		return
 	case tray.LocalCopyInstall:
 		cmd := tray.InstallCommand(it.Arg)
 		if cmd == "" || CopyText == nil {

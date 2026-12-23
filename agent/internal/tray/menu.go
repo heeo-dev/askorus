@@ -35,6 +35,8 @@ const (
 	// installer.
 	LocalInstallPage = "install-page"
 	LocalCopyInstall = "copy-install"
+	// The phone app's Google Play page (PlayStorePage), opened in the browser.
+	LocalPlayStore = "play-store"
 )
 
 // Menu is the icon's menu for s, top to bottom (part 29). There is no
