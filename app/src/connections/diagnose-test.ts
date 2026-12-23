@@ -118,6 +118,43 @@ test('an agent older than the app gets a note to update it; the same version non
   }
 });
 
+// R-264: an agent that knows of updates is asked; the app's own version says
+// nothing about a release. Updates off ask nothing, a failed check says nothing.
+test('an agent that knows of updates gets the note only for a newer release (R-264)', async () => {
+  const config = Constants.expoConfig as { version?: string } | null;
+  const saved = config?.version;
+  const run = async (on: boolean, answer: () => Promise<unknown>) => {
+    const updateStatus = jest.fn(answer);
+    const info = { ...base, version: '0.7.0', update: { on, can: on, allowed: true } } as Info;
+    const checks = await diagnose({ info: async () => info, updateStatus } as unknown as AgentClient);
+    return { notes: checks.filter((c) => c.note).map((c) => c.text), asked: updateStatus.mock.calls.length };
+  };
+  try {
+    if (config) config.version = '0.7.1';
+    expect(await run(true, async () => ({ newer: false, latest: '0.7.0' }))).toEqual({ notes: [], asked: 1 });
+    expect(await run(true, async () => ({ newer: true, latest: '0.7.2' }))).toEqual({ notes: ['A newer agent (0.7.2) is out. Update it.'], asked: 1 });
+    expect(await run(true, async () => ({ newer: false, checkError: 'unreachable' }))).toEqual({ notes: [], asked: 1 });
+    expect(await run(true, () => Promise.reject(new Error('offline')))).toEqual({ notes: [], asked: 1 });
+    expect(await run(false, async () => ({ newer: true, latest: '0.7.2' }))).toEqual({ notes: [], asked: 0 });
+  } finally {
+    if (config) config.version = saved;
+  }
+});
+
+// R-264: a PC slow to ask GitHub does not hold up the other checks.
+test('the check goes on when the PC takes long to look for a release (R-264)', async () => {
+  jest.useFakeTimers();
+  try {
+    const info = { ...base, update: { on: true, can: true, allowed: true } } as Info;
+    const updateStatus = (signal: AbortSignal) => new Promise((_, no) => signal.addEventListener('abort', () => no(new Error('stopped'))));
+    const got = diagnose({ info: async () => info, updateStatus } as unknown as AgentClient);
+    await jest.advanceTimersByTimeAsync(5000);
+    expect((await got).map((c) => c.text)).toContain('Agent 0.3.3');
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 // R-253 (#59, decision S): a PC whose Askorus icon runs says desktop.tray,
 // and the check sends the person to its setup window instead of a
 // terminal. Antigravity keeps the terminal: the window does not sign it in.

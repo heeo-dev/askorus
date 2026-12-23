@@ -1073,7 +1073,7 @@ export default function Ask() {
   const pcLine =
     pcName && (pcs.list?.length ?? 0) > 1 ? <PCLine name={pcs.current?.name ?? ''} detail={pcs.current ? pcDetail(pcs.current, pcs.list) : ''} switched={pcSwitched} onPress={() => setPCPicker(true)} /> : null;
   // A newer PC agent, under the top bar wherever the ask screen is (#67):
-  // older than the app or than the latest release; × puts it away for that version.
+  // the PC says there is a newer release (R-264); × puts it away for that version.
   const updateBand = info ? (
     <AgentUpdate
       variant="band"
@@ -1083,7 +1083,6 @@ export default function Ask() {
       update={info.update}
       client={pc?.client}
       deviceId={pc?.conn.deviceId}
-      checkLatest
       onUpdated={() => pcRef.current && loadInfo(pcRef.current, true)}
     />
   ) : null;

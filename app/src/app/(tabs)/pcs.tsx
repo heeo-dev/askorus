@@ -330,7 +330,6 @@ function Sessions({ conn, detail, onPick }: { conn: Connection; detail: string; 
           update={updateInfo}
           client={pc?.client}
           deviceId={conn.deviceId}
-          checkLatest
           onUpdated={loadInfo}
           style={s.update}
         />

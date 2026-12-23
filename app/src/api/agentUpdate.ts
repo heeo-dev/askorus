@@ -1,12 +1,12 @@
-// An agent on the PC that is older than this app (11-18, before #35 brings
-// an update button). The store updates the app on its own; the PC's agent
-// only when someone runs the install line on the PC again. Each release
-// carries the app and the agent at one version, so an agent older than the
-// app has a newer one waiting on the releases page. The phone asks nothing
-// of the internet for this (N1): it compares the two versions it already has.
+// An agent on the PC that a newer one is out for. An agent from before
+// updates (#35, 0.5.0) cannot say so itself: its version is compared with
+// this app's (11-18), and any app that does this has a newer agent waiting
+// on the releases page. An agent since then is asked for the latest release
+// instead (ui/AgentUpdate, R-264). The phone asks nothing of the internet
+// for this (N1).
 //
-// The notice can be put away for one PC; it comes back when the agent's or
-// the app's version changes.
+// The notice can be put away for one PC; it comes back when the agent's
+// version or the one to update to changes.
 
 import Constants from 'expo-constants';
 import { useEffect, useSyncExternalStore } from 'react';
@@ -52,7 +52,7 @@ export function updateLine(os: string): { shell: 'powershell' | 'terminal'; line
   return os === 'windows' ? { shell: 'powershell', line: installLine.windows } : { shell: 'terminal', line: installLine.unix };
 }
 
-// The notices put away: PC id → 'agent>app' of the versions it was about.
+// The notices put away: PC id → 'agent>target' of the versions it was about.
 const key = 'agentUpdate.v1';
 let away: Record<string, string> | null = null;
 let reading: Promise<void> | null = null;
@@ -88,23 +88,23 @@ function read(): Promise<void> {
   return reading;
 }
 
-const pair = (agent: string, app: string) => `${agent}>${app}`;
+const pair = (agent: string, target: string) => `${agent}>${target}`;
 
 /**
  * useAgentUpdate: whether to show the notice for this PC, and how to put it
- * away. Nothing shows until the store was read, so a notice put away does not
+ * away. target is the version to update to, '' when none is known. Nothing shows until the store was read, so a notice put away does not
  * flash on opening the app.
  */
-export function useAgentUpdate(pcId: string | null | undefined, agent: string | null | undefined, app: string): { show: boolean; putAway: () => void } {
+export function useAgentUpdate(pcId: string | null | undefined, agent: string | null | undefined, target: string): { show: boolean; putAway: () => void } {
   const put = useSyncExternalStore(subscribe, () => away);
   useEffect(() => {
     if (!away) read().catch(() => undefined);
   }, []);
-  const behind = !!pcId && agentBehind(agent, app);
-  const show = behind && put !== null && put[pcId ?? ''] !== pair(agent ?? '', app);
+  const behind = !!pcId && agentBehind(agent, target);
+  const show = behind && put !== null && put[pcId ?? ''] !== pair(agent ?? '', target);
   const putAway = () => {
     if (!pcId || !agent) return;
-    away = { ...(away ?? {}), [pcId]: pair(agent, app) };
+    away = { ...(away ?? {}), [pcId]: pair(agent, target) };
     emit();
     store.set(key, JSON.stringify(away)).catch(() => undefined);
   };
