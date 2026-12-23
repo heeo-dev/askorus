@@ -27,6 +27,23 @@ export type Check = { ok: boolean; text: string; note?: boolean; ai?: boolean };
 // The API version this app speaks; a PC on an older one may lack features.
 const apiVersion = 1;
 
+// How long the check waits for the PC to ask GitHub; it mostly remembers.
+const latestWaitMs = 5000;
+
+/** The newer release the agent knows of; null when there is none, or the check failed or took too long. */
+async function newerRelease(client: AgentClient): Promise<string | null> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), latestWaitMs);
+  try {
+    const st = await client.updateStatus(ac.signal);
+    return (st.newer && st.latest) || null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function diagnose(client: AgentClient): Promise<Check[]> {
   let info;
   try {
@@ -56,9 +73,14 @@ export async function diagnose(client: AgentClient): Promise<Check[]> {
       ? { ok: true, text: t('diag.agent', { version: info.version }) }
       : { ok: false, text: t('diag.agentOld', { version: info.version }) },
   ];
-  // Older than this app (11-18): it still works, but the new features wait for it.
+  // A newer agent is out (as in ui/AgentUpdate, R-264): this one still
+  // works, but the new features wait for it. An agent from before updates
+  // is compared with this app.
   const app = appVersion();
-  if (agentBehind(info.version, app)) out.push({ ok: true, note: true, text: t('diag.agentBehind', { want: app }) });
+  if (info.update) {
+    const latest = info.update.on ? await newerRelease(client) : null;
+    if (latest) out.push({ ok: true, note: true, text: t('diag.agentNewer', { want: latest }) });
+  } else if (agentBehind(info.version, app)) out.push({ ok: true, note: true, text: t('diag.agentBehind', { want: app }) });
   // A PC whose Askorus icon runs: its setup window installs and signs in (#59).
   const tray = onTray(info);
   for (const a of info.agents) {

@@ -177,6 +177,7 @@
   "diag.askAgentBroken": "{name}: on the PC but not working (left out of asks). Run askorus-agent check on the PC.",
   "diag.aiGuide": "How to install the AIs",
   "diag.agentBehind": "The app is {want}. Update the agent on the PC.",
+  "diag.agentNewer": "A newer agent ({want}) is out. Update it.",
   "agentUpdate.title": "Update the agent on your PC",
   "agentUpdate.body": "The agent on this PC is {have} and the app is {want}. New features need the newer agent too.",
   "agentUpdate.how": "How to update",

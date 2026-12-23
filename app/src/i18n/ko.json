@@ -177,6 +177,7 @@
   "diag.askAgentBroken": "{name}: 있지만 동작하지 않음 (묻기에서 빠짐). PC에서 askorus-agent check를 실행하세요.",
   "diag.aiGuide": "AI 설치 안내 열기",
   "diag.agentBehind": "앱은 {want} 버전입니다. PC에서 에이전트를 업데이트하세요.",
+  "diag.agentNewer": "에이전트의 새 버전({want})이 있습니다. 업데이트하세요.",
   "agentUpdate.title": "PC 에이전트를 새 버전으로 업데이트하세요",
   "agentUpdate.body": "이 PC의 에이전트는 {have} 버전이고 앱은 {want} 버전입니다. 새 기능은 에이전트도 업데이트해야 쓸 수 있습니다.",
   "agentUpdate.how": "업데이트 방법",

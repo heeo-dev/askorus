@@ -1,9 +1,14 @@
-// The notice that the PC's agent is older than this app (11-18), or than
-// the latest release (#35): an agent that can update itself gets 지금
-// 올리기, which opens the update panel in a sheet; an older one gets the
-// line to run on the PC, with a copy and a send button, since the line is
-// typed on the PC and not on this phone. Put away, it stays away for these
-// two versions on this PC.
+// The notice that a newer agent is out for the PC. An agent that knows of
+// updates (0.5.0 on, #35) is asked, and the notice shows only when it says
+// there is a newer release: the app reaches the store's test tracks at
+// other times than the agent reaches GitHub, so an app newer than the agent
+// says nothing about a release (R-264). Updates off or a check that failed
+// show no notice; Settings' PC sheet says why. An agent from before that
+// is compared with this app's version (11-18). An agent that can update
+// itself gets 업데이트, which opens the update panel in a sheet; an older one
+// gets the line to run on the PC, with a copy and a send button, since the
+// line is typed on the PC and not on this phone. Put away, it stays away for
+// these two versions on this PC.
 //
 // Two looks: the card (My PCs) and the band (#67), one line under the top
 // bar of the ask screen, where the app opens, with 지금 올리기 and × (나중에).
@@ -35,7 +40,6 @@ export function AgentUpdate({
   update,
   client,
   deviceId,
-  checkLatest,
   variant = 'card',
   onUpdated,
   style,
@@ -48,8 +52,6 @@ export function AgentUpdate({
   client?: AgentClient | null;
   /** This phone's id on the PC. */
   deviceId?: string;
-  /** Ask the PC for the latest release too (My PCs, the ask screen's band; part 27); the PC asks GitHub at most every six hours. */
-  checkLatest?: boolean;
   /** 'band': one line for the top of the ask screen (#67); 'card' by default. */
   variant?: 'card' | 'band';
   /** Told when the sheet closes after an update ended, so the screen asks the PC for its version again (#66). */
@@ -62,16 +64,16 @@ export function AgentUpdate({
   const [latest, setLatest] = useState<string | null>(null);
   useEffect(() => {
     setLatest(null);
-    if (!checkLatest || !client || !update?.on) return;
+    if (!client || !update?.on) return;
     const ac = new AbortController();
     client
       .updateStatus(ac.signal)
       .then((st) => st.newer && st.latest && setLatest(st.latest))
       .catch(() => undefined);
     return () => ac.abort();
-  }, [checkLatest, client, update?.on, version]);
-  // The newer of the app's version and the latest release.
-  const target = latest && agentBehind(app, latest) ? latest : app;
+  }, [client, update?.on, version]);
+  // The version to update to: '' while no newer release is known.
+  const target = update ? (update.on && latest) || '' : app;
   const { show, putAway } = useAgentUpdate(pcId, version, target);
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
