@@ -19,7 +19,7 @@ import type { Folder, Session, UpdateInfo } from '@/api/types';
 import { pcDetail } from '@/connections/label';
 import { connect } from '@/connections/open';
 import { type Cause, cause } from '@/connections/reach';
-import { type Connection, ConnectionStore } from '@/connections/store';
+import { type Connection, ConnectionStore, pairingOf } from '@/connections/store';
 import { errorText, has, label, t } from '@/i18n';
 import { AgentUpdate } from '@/ui/AgentUpdate';
 import { Button } from '@/ui/Button';
@@ -94,7 +94,7 @@ export default function MyPC() {
       </>
     );
   } else {
-    body = <Sessions key={current.id} conn={current} detail={pcDetail(current, list)} onPick={() => setPickerOpen(true)} />;
+    body = <Sessions key={pairingOf(current)} conn={current} detail={pcDetail(current, list)} onPick={() => setPickerOpen(true)} />;
   }
 
   return (
@@ -118,8 +118,8 @@ export default function MyPC() {
   );
 }
 
-// Sessions is one PC's part of the screen; a new current PC mounts a new one
-// (key), so nothing of the last PC stays.
+// Sessions is one PC's part of the screen; a new current PC, or the same one
+// paired again (R-266), mounts a new one (key), so nothing of the last stays.
 function Sessions({ conn, detail, onPick }: { conn: Connection; detail: string; onPick: () => void }) {
   const th = useTheme();
   const s = styles(th);

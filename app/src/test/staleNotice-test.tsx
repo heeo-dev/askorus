@@ -1,4 +1,4 @@
-// R-266 (#102): what the Ask screen says of its PC follows what happened
+// R-266 (#102): what the Ask screen and My PCs say of a PC follows what happened
 // while another screen was in front. The tabs stay mounted, so nothing here
 // opens the app again: the PC dropped this phone and was paired again, or
 // its agent was updated from somewhere else.
@@ -12,7 +12,7 @@ import { AppState } from 'react-native';
 import { followTiming } from '@/api/selfUpdate';
 import { defaultAskPrefs, saveAskPrefs } from '@/ask/prefs';
 import { ConnectionStore } from '@/connections/store';
-import { DEBATE_AFTER, FakeAgent, HOST, PORT, TOKEN } from '@/test/fakeAgent';
+import { DEBATE_AFTER, FakeAgent, HOST, PORT, session, TOKEN } from '@/test/fakeAgent';
 import { mockTailnet } from '@/test/tailnet';
 import { usageEveryMs } from '@/ui/shell/pcUsage';
 
@@ -88,6 +88,29 @@ describe('paired again after the PC dropped this phone', () => {
     await ask(user, 'hello again');
     expect(await screen.findByText('opencode says: hello again')).toBeTruthy();
     // The dead token is not sent once more: the PC counts each as a failed attempt (R-115).
+    expect(agent.calls.slice(before).filter((c) => c.auth === `Bearer ${TOKEN}`)).toEqual([]);
+  });
+
+  test('My PCs, open before, connects again too', async () => {
+    agent.sessions = [session({ id: 'claude:1', title: 'Fix the login bug', state: 'running' })];
+    await paired();
+    const user = userEvent.setup();
+    await renderRouter(appDir, { initialUrl: '/' });
+    await screen.findByLabelText('Ask a question');
+    await user.press(screen.getByRole('tab', { name: /^My PC/ }));
+    expect(await screen.findByText('Fix the login bug')).toBeTruthy();
+
+    agent.revoke();
+    await toAsk(user);
+    await user.press(screen.getByRole('tab', { name: /^My PC/ }));
+    expect(await screen.findAllByText(dropped)).not.toHaveLength(0);
+    await user.press(screen.getByRole('button', { name: 'Pair again' }));
+    await within(await screen.findByTestId('found-pcs')).findByRole('button', { name: /^DESKTOP-TEST/ });
+    const before = agent.calls.length;
+    await pairAgain(user);
+    expect(await screen.findByText('Fix the login bug')).toBeTruthy();
+    expect(await screen.findByText('Connected · agent 0.1.0')).toBeTruthy();
+    expect(screen.queryByText(dropped)).toBeNull();
     expect(agent.calls.slice(before).filter((c) => c.auth === `Bearer ${TOKEN}`)).toEqual([]);
   });
 

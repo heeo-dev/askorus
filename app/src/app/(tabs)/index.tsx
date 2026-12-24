@@ -52,7 +52,7 @@ import { askers, carry, followCompare, followDebate, followDefault, type FollowD
 import { pcDetail, pcLabel } from '@/connections/label';
 import { connect } from '@/connections/open';
 import { type Cause, cause, waitHelps } from '@/connections/reach';
-import { type Connection, ConnectionStore } from '@/connections/store';
+import { type Connection, ConnectionStore, pairingOf } from '@/connections/store';
 import { errorText, has, t } from '@/i18n';
 import { AgentUpdate } from '@/ui/AgentUpdate';
 import { AISheet, type AISheetRow } from '@/ui/AISheet';
@@ -92,8 +92,6 @@ type Head = { id: string; pcId: string; startedAt: number; title: string };
 
 const nothing = () => undefined;
 
-const pairingOf = (c: Connection) => `${c.id} ${c.deviceId} ${c.pairedAt}`;
-
 // How long the PC line says that opening a conversation changed the PC (#53).
 const pcSwitchedMs = 5000;
 // The one sheet open over the screen.
@@ -132,7 +130,6 @@ export default function Ask() {
   const s = styles(th);
   const pcs = usePCs();
   const currentId = pcs.current?.id ?? null;
-  // Which pairing of it: paired again, a PC keeps its id but takes another token (R-266).
   const pairing = pcs.current ? pairingOf(pcs.current) : null;
   const usage = usePCUsage();
   const convs = useConversations();
