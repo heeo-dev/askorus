@@ -23,6 +23,13 @@ export type Connection = {
   pairedAt: string; // RFC 3339
 };
 
+/**
+ * pairingOf names one pairing of a PC. Paired again, a PC keeps its id but
+ * takes another token, so a screen that holds a client connects again when
+ * this changes, not only when the id does (R-266).
+ */
+export const pairingOf = (c: Connection) => `${c.id} ${c.deviceId} ${c.pairedAt}`;
+
 /** The few secure-store calls used here, so tests can swap the store. */
 export type KeyValue = {
   get(key: string): Promise<string | null>;

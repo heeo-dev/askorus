@@ -97,6 +97,12 @@ export class FakeAgent {
   pairPolls = 0;
   /** When false, every token is refused, as after `devices revoke`. */
   tokenValid = true;
+  /** The token the next pairing gives, and the only one taken. */
+  token = TOKEN;
+  /** `devices revoke` on the PC: the phone's token is dead for good, and pairing again gives another. */
+  revoke() {
+    this.token += '-again';
+  }
   /** The system this PC's info reports (#53). */
   os = 'windows';
   /** The agent's version in /v1/info (tests set the app's own version to compare, 11-18). */
@@ -804,14 +810,14 @@ export class FakeAgent {
       if (this.pairAnswer === 'wait') return json(200, { status: 'pending', pollAfterMs: 1, apiVersion: 1 });
       return json(200, {
         status: 'approved',
-        token: TOKEN,
+        token: this.token,
         deviceId: 'dev-1',
         deviceName: c.body ? 'Test Phone' : '',
         apiVersion: 1,
       });
     }
 
-    if (!this.tokenValid || c.auth !== `Bearer ${TOKEN}`) return err(401, 'unauthorized');
+    if (!this.tokenValid || c.auth !== `Bearer ${this.token}`) return err(401, 'unauthorized');
 
     if (key === 'GET /v1/pair/requests') return json(200, { requests: this.pairQuestions });
     if (key === 'POST /v1/pair/requests/answer') {

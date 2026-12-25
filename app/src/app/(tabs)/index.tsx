@@ -52,7 +52,7 @@ import { askers, carry, followCompare, followDebate, followDefault, type FollowD
 import { pcDetail, pcLabel } from '@/connections/label';
 import { connect } from '@/connections/open';
 import { type Cause, cause, waitHelps } from '@/connections/reach';
-import { type Connection, ConnectionStore } from '@/connections/store';
+import { type Connection, ConnectionStore, pairingOf } from '@/connections/store';
 import { errorText, has, t } from '@/i18n';
 import { AgentUpdate } from '@/ui/AgentUpdate';
 import { AISheet, type AISheetRow } from '@/ui/AISheet';
@@ -75,7 +75,7 @@ import { RecordNotice, RecordSheet } from '@/ui/Record';
 import { RefineSheet } from '@/ui/Refine';
 import { ReachError } from '@/ui/ReachError';
 import { rememberOS, usePCs } from '@/ui/shell/pcs';
-import { publishInfo, refreshPCUsage } from '@/ui/shell/pcUsage';
+import { publishInfo, refreshPCUsage, usePCUsage } from '@/ui/shell/pcUsage';
 import { themed, type Theme, useTheme } from '@/ui/theme';
 import { TierSheet } from '@/ui/TierSheet';
 import { type Note, type TurnActions, TurnView } from '@/ui/TurnView';
@@ -130,6 +130,8 @@ export default function Ask() {
   const s = styles(th);
   const pcs = usePCs();
   const currentId = pcs.current?.id ?? null;
+  const pairing = pcs.current ? pairingOf(pcs.current) : null;
+  const usage = usePCUsage();
   const convs = useConversations();
   const [prefs, setPrefs] = useState<AskPrefs>(defaultAskPrefs);
   const [pc, setPC] = useState<PC | null>(null);
@@ -233,8 +235,9 @@ export default function Ask() {
   }, []);
   // Coming back to the screen or to the app asks a PC that did not answer once more
   // (#53: it may be on again). A ref, so a failed try does not start the next one.
+  // Not with a token the PC dropped: pairing again brings another client (R-266).
   const failed = useRef(false);
-  failed.current = load.state === 'error';
+  failed.current = load.state === 'error' && load.cause !== 'unpaired';
   useFocusEffect(
     useCallback(() => {
       if (failed.current && pcRef.current) loadInfo(pcRef.current);
@@ -541,7 +544,7 @@ export default function Ask() {
       setPC(null);
       return;
     }
-    if (pcRef.current?.conn.id === currentId) return;
+    if (pcRef.current && pairingOf(pcRef.current.conn) === pairing) return;
     let live = true;
     setLoad({ state: 'loading' });
     connect(store, currentId).then((p) => {
@@ -553,7 +556,7 @@ export default function Ask() {
     return () => {
       live = false;
     };
-  }, [currentId, loadInfo]);
+  }, [currentId, pairing, loadInfo]);
 
   // A conversation stays with its PC: another PC starts a new one.
   useEffect(() => {
@@ -656,7 +659,9 @@ export default function Ask() {
   const away = turns.length > 0 && !!headPC && !!pcs.list && headPC !== currentId;
   const awayPC = away ? (pcs.list?.find((x) => x.id === headPC) ?? null) : null;
   const orphan = away && !awayPC;
-  const info = load.state === 'ok' && pc ? load.info : null;
+  // The newest info read of this PC, by whichever screen (loadInfo hands its own over too):
+  // an agent updated from Settings, My PCs or on the PC shows here without another request (R-266).
+  const info = load.state === 'ok' && pc ? (usage?.pcId === pc.conn.id ? usage.info : load.info) : null;
   infoRef.current = info;
   const list = info ? askers(info) : [];
   const anyAsk = list.some((a) => a.canAsk);

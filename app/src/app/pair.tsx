@@ -42,7 +42,7 @@ import { useSafeInsets } from '@/ui/keyboard';
 import { ownAsk } from '@/ui/PairRequests';
 import { Sheet } from '@/ui/Sheet';
 import { QrScanner, scannerAvailable, useCameraPermission } from '@/ui/QrScanner';
-import { pickPC } from '@/ui/shell/pcs';
+import { pickPC, reloadPCs } from '@/ui/shell/pcs';
 import { TailnetLogin } from '@/ui/TailnetLogin';
 import { themed, useTheme } from '@/ui/theme';
 
@@ -219,6 +219,9 @@ export default function Pair() {
       // the person picks the new one: the PC picker opens with both (R-94).
       const others = before.some((c) => c.id !== saved.id);
       if (!others) await pickPC(saved.id).catch(() => undefined);
+      // The screens under this one connect again before they are back in front,
+      // so none of them sends the PC the token it dropped (R-266).
+      await reloadPCs().catch(() => undefined);
       if (digits) setStep({ kind: 'paired', others });
       else leave(others);
     } catch (e) {

@@ -2,8 +2,12 @@
 // release, the work an update cuts off, the go, and what came of it. It is
 // a panel, not a sheet, so Settings' PC sheet holds it in place and the
 // old-agent card puts it in a sheet of its own.
+//
+// An update is followed to its end also when the panel closes meanwhile;
+// then the PC's info is read once for the screens that show its version
+// (the Ask screen's band stayed until the app opened again, R-266).
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { AgentError, type AgentClient } from '@/api/client';
@@ -13,6 +17,7 @@ import { errorText, has, t } from '@/i18n';
 
 import { Button } from './Button';
 import { Spinner } from './controls';
+import { refreshPCUsage } from './shell/pcUsage';
 import { themed, useTheme } from './theme';
 
 type State =
@@ -42,7 +47,6 @@ export function UpdatePanel({
   const th = useTheme();
   const s = styles(th);
   const [state, setState] = useState<State>({ kind: 'loading' });
-  const following = useRef<AbortController | null>(null);
 
   const load = useCallback(
     async (note?: string) => {
@@ -59,7 +63,6 @@ export function UpdatePanel({
 
   useEffect(() => {
     load();
-    return () => following.current?.abort();
   }, [load]);
 
   const go = async (st: UpdateStatus) => {
@@ -75,10 +78,8 @@ export function UpdatePanel({
       setState({ kind: 'shown', st, note: key && has(key) ? t(key, { id: deviceId }) : errorText(e) });
       return;
     }
-    const ac = new AbortController();
-    following.current = ac;
-    const outcome = await followUpdate(client, to, { signal: ac.signal, onPhase: (phase) => setState({ kind: 'running', to, phase }) });
-    if (ac.signal.aborted) return;
+    const outcome = await followUpdate(client, to, { onPhase: (phase) => setState({ kind: 'running', to, phase }) });
+    refreshPCUsage({ force: true }).catch(() => undefined);
     setState({ kind: 'ended', to, outcome });
     onEnded?.(outcome);
   };
