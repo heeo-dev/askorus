@@ -1,8 +1,8 @@
 # Android 배포 (B2)
 
-2026-10-28 작성, 2026-12-24 고침. **0.7.0(빌드 번호 23)이 2026-12-23에 Google Play 프로덕션에 출시됐다**(https://play.google.com/store/apps/details?id=app.askorus).
+2026-10-28 작성, 2026-12-28 고침. **0.7.1(빌드 번호 24)이 2026-12-28에 Google Play 프로덕션에 출시됐다**(https://play.google.com/store/apps/details?id=app.askorus).
 
-PC 에이전트 0.7.1은 2026-12-24에 GitHub 릴리스로 공개했다(태그 `v0.7.1`). 앱 0.7.1(빌드 번호 24)은 아직 Play에 올리지 않았다.
+PC 에이전트 0.7.1은 2026-12-24에 GitHub 릴리스로 공개했다(태그 `v0.7.1`). 앱 0.7.1의 APK는 프로덕션 출시 뒤 2026-12-28에 같은 릴리스에 더했다. 앱의 첫 프로덕션 출시는 2026-12-23의 0.7.0(빌드 번호 23)이다.
 
 B2 관문은 'Play 내부 테스트 트랙으로 받은 앱을 본인 폰에서 1주일 실제 사용'이다(`phase1-plan.md` 2절, 15절). 이 문서는 빌드 설정과 출시 규칙만 다룬다. 작성자 계정으로 하는 등록과 순서는 작성자의 로컬 메모(`.local/play-console.md`, git에 올리지 않음)에 있다.
 
@@ -54,7 +54,7 @@ tsbridge/build-android.sh arm64,arm,amd64,386   # 스토어에 올릴 AAB (네 �
   - 평소: AAB를 내부 테스트와 비공개 테스트에 같이 올린다. 3~7일 문제가 없으면 같은 AAB(같은 versionCode)를 프로덕션으로 승격한다. 새로 빌드하지 않는다.
   - 급한 버그 수정: 내부 테스트에서 확인하고 바로 프로덕션으로 낸다.
   - 버전 번호와 main 브랜치는 하나다. 베타용을 따로 두지 않는다. 테스트에서 문제가 나오면 고쳐서 다음 패치 번호로 낸다.
-  - 프로덕션 승격은 메인테이너가 Play Console에서 한다.
+  - 프로덕션 승격은 메인테이너가 내라고 한 버전만 한다. Play Developer API로 하거나 메인테이너가 Play Console에서 한다.
   - PC 에이전트는 GitHub 릴리스로 나가고 베타 채널이 없어 모두에게 바로 보인다. 그래서 에이전트를 내기 전마다 지금 프로덕션에 있는 앱(보통 한 버전 전)을 새 에이전트에 붙여 보는 손 시험 MT-18(`docs/testing.md` 5절)을 반드시 한다. 기준은 '`/v1`은 필드를 더하기만'(`docs/phase1-plan.md`의 확장 원칙 4)이고, 옛 앱이 보내는 요청의 테스트 일부가 `scripts\test-all.ps1`에 들어 있다(`agent`의 `TestPicturesOnlyWhenThePhoneAsksAndTheAIIsOn` 등). 업데이트하지 않은 PC도 남으므로 새 앱은 앞 버전의 에이전트와도 동작해야 한다.
 - **첫 업로드는 직접**: Google Play API가 새 앱의 첫 업로드를 받지 않아서, 첫 AAB는 Play Console 웹에서 올린다(앱 서명은 기본값, Google이 만든 키). 두 번째부터 EAS submit으로 올리려면 Google Cloud 서비스 계정 키를 EAS에 올려 둔다([Expo 문서](https://docs.expo.dev/submit/android/)).
 - **오픈소스 라이선스 목록**(#32): 앱의 설정 › 정보 › 오픈소스 라이선스가 보여 주는 목록은 `app/src/licenses/licenses.json`이다. 패키지를 더하거나 올리면 `app`에서 `npm run licenses`로 다시 만든다(안 하면 `licenses-test`가 실패한다). 내장 Tailscale의 Go 모듈도 이 목록에 들어간다(#57): `agent/go.mod`나 `tsbridge/go.mod`가 바뀌면 `npm run go-libs`(Go가 PATH에 있어야 함)를 먼저 돌린다. 이것이 `app/scripts/go-libs.json`과 저장소의 `THIRD-PARTY-GO.md`(에이전트와 앱의 Go 모듈과 라이선스 글 전부)를 다시 쓴다(안 하면 `go-libs-test`가 실패한다). Expo나 React Native를 올리면 안드로이드 라이브러리도 다시 뽑는다: `app/android`에서 `gradlew :app:dependencies --configuration releaseRuntimeClasspath --console=plain > deps.txt` 뒤 `node ../scripts/android-libs.mjs deps.txt <GRADLE_USER_HOME>`, 그리고 `npm run licenses`. APK나 AAB를 배포할 때 이 목록이 앱 안의 저작권 표시다. 저장소의 표시는 `THIRD-PARTY-NOTICES.md`.
