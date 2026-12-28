@@ -25,7 +25,7 @@ As built for Windows, macOS and Linux.
 | `github.com/hdevalence/ed25519consensus` | v0.2.0 | BSD-3-Clause |
 | `github.com/huin/goupnp` | v1.3.0 | BSD-2-Clause |
 | `github.com/jsimonetti/rtnetlink` | v1.4.2 | MIT |
-| `github.com/klauspost/compress` | v1.20.0 | Apache-2.0 |
+| `github.com/klauspost/compress` | v1.20.2 | Apache-2.0 |
 | `github.com/mdlayher/netlink` | v1.11.2 | MIT |
 | `github.com/mdlayher/socket` | v0.7.0 | MIT |
 | `github.com/mitchellh/go-ps` | v1.0.0 | MIT |
@@ -70,7 +70,7 @@ As built for Android. The app shows the same list under Settings > About > Open-
 | `github.com/google/btree` | v1.1.3 | Apache-2.0 |
 | `github.com/hdevalence/ed25519consensus` | v0.2.0 | BSD-3-Clause |
 | `github.com/huin/goupnp` | v1.3.0 | BSD-2-Clause |
-| `github.com/klauspost/compress` | v1.20.0 | Apache-2.0 |
+| `github.com/klauspost/compress` | v1.20.2 | Apache-2.0 |
 | `github.com/mdlayher/socket` | v0.7.0 | MIT |
 | `github.com/pires/go-proxyproto` | v0.15.0 | Apache-2.0 |
 | `github.com/tailscale/peercred` | v0.0.0-20250107143737-35a0c7bd7edc | BSD-3-Clause |
