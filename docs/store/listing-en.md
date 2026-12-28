@@ -13,7 +13,7 @@ Askorus
 **Short description** (up to 80)
 
 ```
-Ask Claude Code, Codex and OpenCode on your PC from your phone. They debate.
+Ask Claude Code, Codex and Antigravity on your PC from your phone. They debate.
 ```
 
 **Full description** (up to 4,000)
