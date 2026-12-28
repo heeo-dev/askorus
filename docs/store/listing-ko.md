@@ -13,7 +13,7 @@ Askorus
 **간단한 설명** (80자 이내)
 
 ```
-PC에 설치한 Claude Code, Codex, OpenCode에게 폰에서 한 번에 묻고, 답을 정리하고 토론시켜요.
+PC에 설치한 Claude Code, Codex, Antigravity에게 폰에서 한 번에 묻고, 답을 정리하고 토론시켜요.
 ```
 
 **자세한 설명** (4,000자 이내)
